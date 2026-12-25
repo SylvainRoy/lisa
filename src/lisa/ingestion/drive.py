@@ -137,6 +137,8 @@ class DriveClient:
                 if name.startswith("."):
                     continue
                 if item["mimeType"] == MIME_FOLDER:
+                    if name == "_old":
+                        continue
                     folders.append((item["id"], f"{prefix}{name}/"))
                     continue
                 if item["mimeType"] == MIME_SHORTCUT:
