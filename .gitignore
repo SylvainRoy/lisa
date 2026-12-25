@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+
+# Runtime state and secrets
+lisa-data/
+.env
+config.toml
+google_token.json

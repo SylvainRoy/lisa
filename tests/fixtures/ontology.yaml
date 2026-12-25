@@ -1,0 +1,65 @@
+id: https://example.org/test-life
+name: test_life
+prefixes:
+  linkml: https://w3id.org/linkml/
+  test: https://example.org/test-life/
+default_prefix: test
+default_range: string
+imports:
+  - linkml:types
+
+types:
+  EntityId: {typeof: string, pattern: '^life:[a-z_]+/[a-z0-9][a-z0-9._-]*$'}
+  FuzzyDate: {typeof: string, pattern: '^\d{4}(-\d{2}(-\d{2})?)?$'}
+
+slots:
+  id: {identifier: true, range: EntityId, required: true}
+  name: {}
+  notes: {}
+
+enums:
+  DocumentType: {permissible_values: {letter: {}, other: {}}}
+  SourceAuthority: {permissible_values: {correspondence: {}, unknown: {}}}
+  ContractRole: {permissible_values: {lender: {}, borrower: {}}}
+
+classes:
+  Entity:
+    abstract: true
+    slots: [id, name, notes]
+  Agent: {abstract: true, is_a: Entity}
+  Person:
+    is_a: Agent
+    attributes:
+      birth_date: {range: FuzzyDate}
+      nicknames: {multivalued: true}
+  Organization: {is_a: Agent}
+  Money:
+    attributes:
+      amount: {range: decimal, required: true}
+      currency: {required: true}
+  Party:
+    attributes:
+      party: {range: Agent, required: true}
+      role: {range: ContractRole, required: true}
+  Contract:
+    is_a: Entity
+    attributes:
+      parties: {range: Party, multivalued: true, inlined_as_list: true}
+      price: {range: Money, inlined: true}
+      history: {range: Money, multivalued: true, inlined_as_list: true}
+      manager: {range: Person}
+      months: {range: integer, minimum_value: 0}
+  Document:
+    is_a: Entity
+    attributes:
+      document_type: {range: DocumentType}
+      authority: {range: SourceAuthority}
+  Claim:
+    slots: [id]
+    attributes:
+      subject: {range: Entity, required: true}
+      predicate: {required: true}
+      claim_status: {}
+      extraction_method: {}
+      extracted_by: {}
+      recorded_at: {range: datetime}

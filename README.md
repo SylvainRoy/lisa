@@ -1,2 +1,217 @@
 # lisa
-Standalone local personal knowledge system with MCP, Redis, Neo4j, and Google Workspace
+
+Standalone local personal knowledge system with MCP, Redis, Neo4j, and Google Workspace.
+
+Lisa mirrors a Google Drive folder into a Markdown git repository, indexes it for full-text and
+semantic search, extracts a knowledge graph from it, and exposes all of this, with Gmail, Calendar
+and Contacts, to AI agents over MCP. It runs on your machine; document content and queries are
+sent to Google (Drive, Workspace, Gemini).
+
+## Architecture
+
+```
+Google Drive ──► ingestion ──► markdown git repo ──► Redis (full-text + vectors)
+                     │                          └──► Neo4j (graph, personal_life.yaml ontology)
+AI agents ──MCP──► mcp ──► Redis, Neo4j, documents, Gmail, Calendar, Contacts, ingestion
+Browser ─────────► web ──► configuration, Google login, ingestion, MCP logs
+```
+
+| Service | Role | Address on the host |
+|---|---|---|
+| `web` | Management UI | <http://127.0.0.1:8080> |
+| `mcp` | MCP server (Streamable HTTP) | <http://127.0.0.1:8000/mcp> |
+| `ingestion` | Ingestion worker | internal only |
+| `redis` | Search index, state, logs (RedisInsight) | <http://127.0.0.1:8001> |
+| `neo4j` | Knowledge graph (Neo4j Browser) | <http://127.0.0.1:7474>, Bolt 7687 |
+
+All state is in one directory, `LISA_DATA_DIR` (default: `./lisa-data`):
+
+```
+config/     config.toml, google_token.json, SSH key (secrets)
+markdown/   your pdftomd git repository, with .pdftomd-manifest.json
+ontology/   your ontology git repository, with personal_life.yaml
+redis/      Redis data
+neo4j/      Neo4j data and logs
+```
+
+## Quickstart
+
+Requirements: Linux with `git`, rootless Podman and `podman-compose`. The containers must resolve
+each other by name (built in from Podman 4; Podman 3 needs the `dnsname` plugin).
+
+```bash
+git clone https://github.com/SylvainRoy/lisa.git && cd lisa
+export LISA_DATA_DIR="$HOME/lisa-data"    # keep it set for every command below
+git clone <your-pdftomd-markdown-repo> "$LISA_DATA_DIR/markdown"
+git clone <your-ontology-repo>         "$LISA_DATA_DIR/ontology"
+./lisa start
+```
+
+Then:
+
+1. Set up Google (next section) and enter the values at <http://127.0.0.1:8080/config>.
+2. Set `drive_root_folder_id`: the end of the folder's URL,
+   `https://drive.google.com/drive/folders/<id>`. It must be the folder pdftomd converted.
+3. Click **Connect Google Account**.
+4. Run the dry-run check (below) before the first ingestion.
+
+`config/config.toml` is generated on first start, with a random `db_password`. Use that password to
+log in to Neo4j Browser (user `neo4j`) and RedisInsight (user `default`). Neo4j keeps the password
+it was first started with, so changing it in the file alone breaks the connection.
+
+## Google setup
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a project.
+2. Enable the **Google Drive**, **Gmail**, **Google Calendar** and **People** APIs.
+3. Configure the OAuth consent screen and add yourself as a test user. While the app is in
+   "Testing", Google expires the login after 7 days; publish it to avoid that.
+4. Create an OAuth client ID of type **Web application** with this authorized redirect URI:
+   `http://127.0.0.1:8080/auth/google/callback`
+5. Create a **Gemini API key** in [Google AI Studio](https://aistudio.google.com/apikey).
+6. Enter `oauth_client_id`, `oauth_client_secret` and `gemini_api_key` in the configuration page.
+
+Lisa asks for read access to Drive and Contacts, read and draft access to Gmail (it has no tool
+that sends), and read and write access to Calendar.
+
+## Check before the first ingestion
+
+The first run matches your existing Markdown files to the files in Drive so that they are not
+converted again. Verify that match first. The check changes nothing:
+
+```bash
+podman-compose exec ingestion python -m lisa.ingestion check
+```
+
+or click **Check for new documents** in the web UI. In the `drive` result:
+
+- `up_to_date` should be close to the number of documents;
+- `to_convert` should list only what is really new or changed;
+- `deleted` should be empty, or list only files you removed from Drive.
+
+**Do not run the ingestion if the result looks wrong.** A wrong folder ID can delete the Markdown
+files that match nothing, then commit and push the deletion.
+
+`index` and `graph` list every document before the first run: each one is then embedded and
+analysed with Gemini, which takes time and is billed.
+
+## Commands
+
+```bash
+./lisa start            # create the data directories, build and start
+./lisa stop
+./lisa status
+./lisa ingest           # start an ingestion run
+./lisa logs [service]   # redis, neo4j, ingestion, mcp, web
+```
+
+The same with `podman-compose`, from the repository, with `LISA_DATA_DIR` set:
+
+```bash
+podman-compose up -d --build     # use ./lisa start the first time
+podman-compose down
+podman-compose logs -f ingestion
+podman-compose restart mcp       # needed after changing mcp_bearer_token
+podman-compose exec ingestion python -m lisa.ingestion run
+```
+
+## Git push
+
+Each ingestion run that changes documents makes one commit in `markdown/` and pushes it
+(`git_auto_push`). The `ontology/` repository is pulled at each run with the same credentials. Use
+either:
+
+- **HTTPS remote on github.com:** set `github_token` in the `[security]` section (a fine-grained
+  token with read and write access to the repository contents);
+- **SSH remote:** put a private key without passphrase at `$LISA_DATA_DIR/config/id_ed25519`,
+  run `chmod 600` on it, and add the public key to your Git host.
+
+A failed push does not stop a run; it is reported as `partial`. Without a remote, set
+`git_auto_push` to `false`.
+
+## MCP clients
+
+The server is at `http://127.0.0.1:8000/mcp`. It accepts local requests without authentication
+unless `mcp_bearer_token` is set in `[security]`; then every client must send it. Without a token
+set, leave out the header below. Any program on your machine can use an unprotected server, which
+reads your mail and writes to your graph and calendar, so setting a token is recommended.
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer <token>"
+```
+
+**Claude Desktop** (`claude_desktop_config.json`, through the `mcp-remote` bridge, needs Node.js)
+
+```json
+{
+  "mcpServers": {
+    "lisa": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://127.0.0.1:8000/mcp",
+               "--header", "Authorization: Bearer <token>"]
+    }
+  }
+}
+```
+
+**GitHub Copilot in VS Code** (`.vscode/mcp.json`)
+
+```json
+{
+  "servers": {
+    "lisa": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+**Devin CLI** (`~/.config/devin/config.json`)
+
+```json
+{
+  "mcpServers": {
+    "lisa": {
+      "url": "http://127.0.0.1:8000/mcp",
+      "transport": "http",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Cloud agents, including Devin's web sessions, cannot reach a server on your `127.0.0.1`.
+
+## Move to another machine
+
+Database files belong to container users, so archive them with `podman unshare`:
+
+```bash
+./lisa stop
+podman unshare tar -czf lisa-data.tar.gz -C "$LISA_DATA_DIR" .
+```
+
+The archive contains your secrets. On the new machine:
+
+```bash
+git clone https://github.com/SylvainRoy/lisa.git && cd lisa
+export LISA_DATA_DIR="$HOME/lisa-data" && mkdir -p "$LISA_DATA_DIR"
+podman unshare tar -xzf /path/to/lisa-data.tar.gz -C "$LISA_DATA_DIR"
+./lisa start
+```
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+uv run ruff check
+```
+
+`tests/test_integration.py` runs against real Redis Stack and Neo4j servers when
+`LISA_TEST_REDIS_URL`, `LISA_TEST_NEO4J_URI` and `LISA_TEST_DB_PASSWORD` are set.
+**It wipes both databases**: never point it at your Lisa data.

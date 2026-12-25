@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block title %}MCP logs{% endblock %}
+{% block content %}
+<h1>MCP tool executions</h1>
+<p>The last 50, newest first. <a href="/logs">Refresh</a></p>
+{% if not logs.ok %}
+  <p class="message error">{{ logs.error }}</p>
+{% elif not logs.value %}
+  <p>No tool has been called yet.</p>
+{% else %}
+<table>
+  <thead><tr><th>Time (UTC)</th><th>Tool</th><th>Duration</th><th>Status</th><th>Details</th></tr></thead>
+  <tbody>
+    {% for entry in logs.value %}
+    <tr>
+      <td>{{ entry.timestamp }}</td>
+      <td><code>{{ entry.tool }}</code></td>
+      <td>{{ entry.duration_ms }} ms</td>
+      <td><span class="badge {{ entry.status }}">{{ entry.status }}</span></td>
+      <td>
+        <details>
+          <summary>{{ "args and error" if entry.error else "args" }}</summary>
+          <pre>{{ entry.args_summary or "(none)" }}</pre>
+          {% if entry.error %}<pre class="error">{{ entry.error }}</pre>{% endif %}
+        </details>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

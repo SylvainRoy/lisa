@@ -1,0 +1,18 @@
+<div id="status" hx-get="/ingestion/status?seen={{ token | urlencode }}" hx-swap="outerHTML"
+     hx-trigger="every {{ '2s' if running else '10s' }}, ingestion-changed from:body">
+  {% if error %}
+    <p class="message error">{{ error }}</p>
+  {% elif not run %}
+    <p>No ingestion has run yet.</p>
+  {% else %}
+    <p>
+      <span class="badge {{ run.status }}">{{ run.status }}</span>
+      {% if running %}step <strong>{{ run.step }}</strong>: {{ run.progress }}
+      {% else %}last run finished {{ run.finished_at or "without a report" }}{% endif %}
+    </p>
+    {% if running %}<pre class="log">{{ lines | join("\n") }}</pre>{% endif %}
+  {% endif %}
+</div>
+{% if oob and history is defined and history is not none %}
+<div id="history" hx-swap-oob="true">{% include "_history.html" %}</div>
+{% endif %}

@@ -1,0 +1,17 @@
+FROM docker.io/library/python:3.12-slim
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends git openssh-client \
+    && rm -rf /var/lib/apt/lists/* \
+    && git config --system --add safe.directory '*'
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY src ./src
+RUN uv sync --frozen --no-dev --no-editable
+
+ENV PATH=/app/.venv/bin:$PATH LISA_DATA_DIR=/data PYTHONUNBUFFERED=1
+EXPOSE 8080
+CMD ["python", "-m", "lisa.web"]

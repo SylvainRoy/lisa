@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Error{% endblock %}
+{% block content %}
+<h1>Something went wrong</h1>
+<p class="message error">{{ message }}</p>
+<p>The configuration file is <code>config/config.toml</code> in the data directory.</p>
+{% endblock %}

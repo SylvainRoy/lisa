@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Dashboard{% endblock %}
+{% macro badge(ok, label) %}<span class="badge {{ 'ok' if ok else 'error' }}">{{ label }}</span>{% endmacro %}
+{% block content %}
+<h1>Dashboard</h1>
+<div class="cards">
+  <section class="card" id="card-redis">
+    <h2>Redis</h2>
+    {{ badge(redis.ok, "Up" if redis.ok else "Down") }}
+    {% if not redis.ok %}<p>{{ redis.error }}</p>{% endif %}
+    <p><a href="{{ urls.redis_ui_url }}" target="_blank" rel="noopener">Open RedisInsight</a></p>
+  </section>
+  <section class="card" id="card-neo4j">
+    <h2>Neo4j</h2>
+    {{ badge(neo4j.ok, "Up" if neo4j.ok else "Down") }}
+    {% if not neo4j.ok %}<p>{{ neo4j.error }}</p>{% endif %}
+    <p><a href="{{ urls.neo4j_browser_url }}" target="_blank" rel="noopener">Open Neo4j Browser</a></p>
+  </section>
+  <section class="card" id="card-google">
+    <h2>Google account</h2>
+    {{ badge(google.ok, google.label) }}
+    {% if google.detail %}<p>{{ google.detail }}</p>{% endif %}
+    <p><a href="/config#google-account">Manage</a></p>
+  </section>
+  <section class="card" id="card-ingestion">
+    <h2>Last ingestion commit</h2>
+    <dl>
+      <dt>Search index</dt>
+      <dd><code>{{ (redis.value.commit or "none")[:10] if redis.ok else "unknown" }}</code></dd>
+      <dt>Knowledge graph</dt>
+      <dd><code>{{ (neo4j.value or "none")[:10] if neo4j.ok else "unknown" }}</code></dd>
+    </dl>
+    {% if redis.ok and redis.value.report %}
+    <p>Last run: {{ redis.value.report.status }}, {{ redis.value.report.finished_at }}</p>
+    {% endif %}
+    <p><a href="/ingestion">Ingestion</a></p>
+  </section>
+</div>
+{% endblock %}

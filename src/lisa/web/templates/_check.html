@@ -1,0 +1,34 @@
+{% macro listing(title, entries) %}
+  {% if entries %}
+  <details {% if entries | length <= 20 %}open{% endif %}>
+    <summary>{{ title }}: {{ entries | length }}</summary>
+    <ul>
+      {% for entry in entries[:limit] %}
+      <li>{% if entry is string %}{{ entry }}{% elif entry.reason %}{{ entry.path }} ({{ entry.reason }}){% else %}{{ entry["from"] }} → {{ entry.to }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% if entries | length > limit %}<p>… and {{ entries | length - limit }} more.</p>{% endif %}
+  </details>
+  {% else %}
+  <p>{{ title }}: none</p>
+  {% endif %}
+{% endmacro %}
+<section class="card" id="check-report">
+  <h2>Check result</h2>
+  {% for error in result.errors %}<p class="message error">{{ error }}</p>{% endfor %}
+  {% if result.drive %}
+    <h3>Google Drive</h3>
+    <p>Up to date: {{ result.drive.up_to_date }} · Unsupported: {{ result.drive.unsupported }}</p>
+    {{ listing("To convert", result.drive.to_convert) }}
+    {{ listing("Moved", result.drive.moved) }}
+    {{ listing("Deleted", result.drive.deleted) }}
+    {{ listing("Edited by hand, kept", result.drive.edited) }}
+  {% endif %}
+  {% for key, title in [("index", "Search index"), ("graph", "Knowledge graph")] %}
+    {% if result[key] %}
+      <h3>{{ title }}</h3>
+      {{ listing("To update", result[key].updated) }}
+      {{ listing("To remove", result[key].removed) }}
+    {% endif %}
+  {% endfor %}
+</section>

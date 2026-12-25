@@ -1,0 +1,75 @@
+import re
+import stat
+
+import pytest
+import tomlkit
+
+from lisa.common import config as config_module
+from lisa.common.config import config_path, load_config, save_config
+
+
+@pytest.fixture(autouse=True)
+def data_dir(tmp_path, monkeypatch):
+    monkeypatch.setenv("LISA_DATA_DIR", str(tmp_path))
+    return tmp_path
+
+
+def test_first_load_generates_file_with_password(data_dir):
+    config = load_config()
+
+    assert config_path() == data_dir / "config" / "config.toml"
+    assert re.fullmatch(r"[0-9a-f]{48}", config.security.db_password)
+    assert config.security.mcp_bearer_token == ""
+    assert config.models.ocr_model == "gemini-2.5-flash"
+    assert config.ingestion.git_auto_push is True
+    assert config.urls.web_ui_url == "http://127.0.0.1:8080"
+    assert stat.S_IMODE(config_path().stat().st_mode) == 0o600
+    assert [p.name for p in config_path().parent.iterdir()] == ["config.toml"]
+    # The compose entrypoints extract the password with this pattern.
+    pattern = r"""^db_password *= *["']([^"']*)["']"""
+    assert re.search(pattern, config_path().read_text(), re.M)[1] == config.security.db_password
+
+
+def test_password_is_stable_across_loads():
+    assert load_config().security.db_password == load_config().security.db_password
+
+
+def test_concurrent_generation_keeps_the_first_file():
+    config_module.write_private(config_path(), "first", overwrite=False)
+    config_module.write_private(config_path(), "second", overwrite=False)
+
+    assert config_path().read_text() == "first"
+
+
+def test_save_round_trip_keeps_comments_and_unknown_keys():
+    config = load_config()
+    config_path().write_text(config_path().read_text() + "\n[custom]\nkeep = 1 # mine\n")
+    config.google.gemini_api_key = 'key with "quotes"'
+    config.ingestion.chunk_size = 500
+
+    save_config(config)
+
+    assert load_config() == config
+    text = config_path().read_text()
+    assert "keep = 1 # mine" in text
+    assert "# Lisa configuration" in text
+
+
+def test_partial_file_gets_defaults_and_a_persisted_password():
+    config_path().parent.mkdir(parents=True)
+    config_path().write_text("[google]\ndrive_root_folder_id = 'abc'\n")
+
+    config = load_config()
+
+    assert config.google.drive_root_folder_id == "abc"
+    assert config.ingestion.ontology_file == "personal_life.yaml"
+    stored = tomlkit.parse(config_path().read_text()).unwrap()
+    assert stored["security"]["db_password"] == config.security.db_password != ""
+
+
+def test_wrong_type_is_rejected():
+    config_path().parent.mkdir(parents=True)
+    config_path().write_text("[ingestion]\ngit_auto_push = 'false'\n")
+
+    with pytest.raises(ValueError, match="git_auto_push must be of type bool"):
+        load_config()

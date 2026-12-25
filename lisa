@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+Usage: ./lisa <command>
+
+  start            create the data directory, build and start all services
+  stop             stop all services
+  status           show the state of the services
+  ingest           trigger an ingestion run
+  logs [service]   follow the logs (redis, neo4j, ingestion, mcp, web)
+
+LISA_DATA_DIR selects the data directory (default: ./lisa-data next to this script).
+EOF
+}
+
+repo_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+export LISA_DATA_DIR
+LISA_DATA_DIR="$(realpath -m "${LISA_DATA_DIR:-$repo_dir/lisa-data}")"
+cd "$repo_dir"
+
+compose() {
+    podman-compose "$@"
+}
+
+case "${1:-}" in
+    start)
+        mkdir -p "$LISA_DATA_DIR"/{config,redis,neo4j/data,neo4j/logs,markdown,ontology}
+        chmod 700 "$LISA_DATA_DIR/config"
+        compose up -d --build
+        ;;
+    stop)
+        compose down
+        ;;
+    status)
+        compose ps
+        ;;
+    ingest)
+        compose exec -T ingestion python -c \
+            'import urllib.request as r; print(r.urlopen(r.Request("http://127.0.0.1:8081/run", method="POST")).read().decode())'
+        ;;
+    logs)
+        shift
+        [ $# -gt 0 ] || set -- redis neo4j ingestion mcp web
+        compose logs -f "$@"
+        ;;
+    -h | --help | help)
+        usage
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

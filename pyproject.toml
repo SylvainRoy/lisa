@@ -1,0 +1,45 @@
+[project]
+name = "lisa"
+version = "0.1.0"
+description = "Local-only personal knowledge system exposed to AI agents over MCP."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.4",
+    "fastmcp>=4.2.11",
+    "google-auth>=2.30",
+    "google-genai>=3.12.0",
+    "jinja2>=3.1.6",
+    "linkml-runtime>=1.12.2",
+    "neo4j>=5.20",
+    "openpyxl>=3.1.5",
+    "python-multipart>=0.0.37",
+    "redis>=5.0",
+    "requests>=2.31",
+    "tomlkit>=0.13",
+    "uvicorn>=0.58.0",
+]
+
+[dependency-groups]
+dev = [
+    "fakeredis[lua]>=2.42.0",
+    "httpx>=0.29.0",
+    "pytest>=8",
+    "ruff>=0.5",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lisa"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

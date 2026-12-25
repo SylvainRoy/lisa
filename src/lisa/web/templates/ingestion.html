@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}Ingestion{% endblock %}
+{% block content %}
+<h1>Ingestion</h1>
+<div class="actions">
+  <button hx-post="/ingestion/check" hx-target="#check-result" hx-indicator="#checking"
+          hx-disabled-elt="this">Check for new documents</button>
+  <button id="run" class="primary" hx-post="/ingestion/run" hx-target="#run-message"
+          hx-disabled-elt="this">Run Ingestion</button>
+  <span id="checking" class="htmx-indicator">Checking… this can take a few minutes.</span>
+</div>
+<div id="run-message"></div>
+<div id="check-result"></div>
+<h2>Current state</h2>
+{% with oob = false %}{% include "_status.html" %}{% endwith %}
+<h2>Last 10 runs</h2>
+{% if history_error %}<p class="message error">{{ history_error }}</p>{% endif %}
+<div id="history">{% include "_history.html" %}</div>
+{% endblock %}

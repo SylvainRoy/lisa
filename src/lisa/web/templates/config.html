@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Configuration{% endblock %}
+{% block content %}
+<h1>Configuration &amp; authentication</h1>
+{% if notice %}<p class="message ok">{{ notice }}</p>{% endif %}
+{% for error in errors %}<p class="message error">{{ error }}</p>{% endfor %}
+
+<section class="card" id="google-account">
+  <h2>Google account</h2>
+  <p><span class="badge {{ 'ok' if google.ok else 'error' }}">{{ google.label }}</span> {{ google.detail }}</p>
+  <p>Redirect URI of the OAuth client: <code>{{ redirect_uri }}</code></p>
+  {% if can_connect %}
+  <p><a class="button primary" href="/auth/google">Connect Google Account</a></p>
+  {% else %}
+  <p>Save the OAuth client ID and client secret below to connect.</p>
+  {% endif %}
+</section>
+
+<section class="card" id="ontology">
+  <h2>Ontology repository</h2>
+  <p><code>{{ ontology.path }}</code></p>
+  <p>
+    <code>{{ ontology.file }}</code>
+    <span class="badge {{ 'ok' if ontology.schema.ok else 'error' }}">{{ "loads" if ontology.schema.ok else "unusable" }}</span>
+    {% if not ontology.schema.ok %}{{ ontology.schema.error }}{% endif %}
+  </p>
+  {% if not ontology.repo.ok %}
+    <p class="message error">{{ ontology.repo.error }}</p>
+  {% else %}
+    {% set repo = ontology.repo.value %}
+    <dl>
+      <dt>Branch</dt><dd>{{ repo.branch }}</dd>
+      <dt>Last commit</dt>
+      <dd>{% if repo.commit %}<code>{{ repo.commit.hash }}</code> {{ repo.commit.subject }} ({{ repo.commit.date }}){% else %}none{% endif %}</dd>
+      <dt>Uncommitted changes</dt><dd>{{ repo.changes }}</dd>
+      <dt>Remote</dt><dd>{{ repo.remote or "none" }}</dd>
+      {% if repo.ahead is not none %}
+      <dt>Since last fetch</dt><dd>{{ repo.ahead }} ahead, {{ repo.behind }} behind</dd>
+      {% endif %}
+    </dl>
+  {% endif %}
+</section>
+
+<form method="post" action="/config" autocomplete="off">
+  {% for section, items in sections %}
+  <fieldset>
+    <legend>[{{ section }}]</legend>
+    {% for field in items %}
+    <div class="field">
+      <label for="{{ field.name }}">{{ field.label }}</label>
+      <div>
+        {% if field.kind == "bool" %}
+          <input type="checkbox" id="{{ field.name }}" name="{{ field.name }}" {% if field.value %}checked{% endif %}>
+        {% elif field.kind == "secret" %}
+          <input type="password" id="{{ field.name }}" name="{{ field.name }}" autocomplete="new-password"
+                 placeholder="{{ 'set: leave blank to keep' if field.is_set else 'not set' }}">
+          {% if field.clearable %}
+          <label class="clear"><input type="checkbox" name="clear:{{ field.name }}"> remove</label>
+          {% endif %}
+        {% else %}
+          <input type="{{ 'number' if field.kind == 'int' else 'text' }}" id="{{ field.name }}"
+                 name="{{ field.name }}" value="{{ field.value }}">
+        {% endif %}
+        {% if field.help %}<small>{{ field.help }}</small>{% endif %}
+      </div>
+    </div>
+    {% endfor %}
+  </fieldset>
+  {% endfor %}
+  <button type="submit" class="primary">Save configuration</button>
+</form>
+{% endblock %}
