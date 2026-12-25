@@ -10,3 +10,5 @@ lisa-data/
 .env
 config.toml
 google_token.json
+containers/certs/*.crt
+containers/certs/*.pem
