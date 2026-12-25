@@ -15,9 +15,27 @@ LISA_DATA_DIR selects the data directory (default: ./lisa-data next to this scri
 EOF
 }
 
-repo_dir="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+resolve_path() {
+    local p="$1"
+    if [[ "$p" != /* ]]; then
+        p="$PWD/$p"
+    fi
+    if [ -d "$p" ]; then
+        (cd "$p" && pwd -P)
+    else
+        local parent
+        parent="$(dirname "$p")"
+        if [ -d "$parent" ]; then
+            printf '%s/%s\n' "$(cd "$parent" && pwd -P)" "$(basename "$p")"
+        else
+            printf '%s\n' "$p"
+        fi
+    fi
+}
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 export LISA_DATA_DIR
-LISA_DATA_DIR="$(realpath -m "${LISA_DATA_DIR:-$repo_dir/lisa-data}")"
+LISA_DATA_DIR="$(resolve_path "${LISA_DATA_DIR:-$repo_dir/lisa-data}")"
 cd "$repo_dir"
 
 compose() {
