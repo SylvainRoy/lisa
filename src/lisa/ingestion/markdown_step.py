@@ -41,7 +41,7 @@ class Plan:
 
     @property
     def moved(self) -> list[Item]:
-        return [i for i in self.items if i.old_path and i.old_path != i.file.rel_path]
+        return [i for i in self.items if i.old_path and _nfc(i.old_path) != _nfc(i.file.rel_path)]
 
     def summary(self) -> dict[str, Any]:
         converting = {i.file.rel_path for i in self.to_convert}
@@ -215,7 +215,7 @@ def _relocate(repo: Path, plan: Plan) -> None:
 
     for item in plan.items:
         if item.old_path:
-            entry = entries[item.file.rel_path]
+            entry = entries.get(item.file.rel_path) or entries[item.old_path]
             if entry.drive_id != item.file.id:
                 entry.source_url = _source_url(item.file)
 
