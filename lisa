@@ -7,6 +7,8 @@ Usage: ./lisa <command>
 
   start            create the data directory, build and start all services
   stop             stop all services
+  clean [--all]    stop services, remove local images, and wipe config/redis/neo4j
+                   (--all also removes markdown/ and ontology/)
   status           show the state of the services
   ingest           trigger an ingestion run
   logs [service]   follow the logs (redis, neo4j, ingestion, mcp, web)
@@ -50,6 +52,14 @@ case "${1:-}" in
         ;;
     stop)
         compose down
+        ;;
+    clean)
+        compose down --rmi local
+        if [ "${2:-}" = "--all" ]; then
+            rm -rf "$LISA_DATA_DIR" 2>/dev/null || podman unshare rm -rf "$LISA_DATA_DIR"
+        else
+            rm -rf "$LISA_DATA_DIR"/{config,redis,neo4j} 2>/dev/null || podman unshare rm -rf "$LISA_DATA_DIR"/{config,redis,neo4j}
+        fi
         ;;
     status)
         compose ps
