@@ -2,4 +2,7 @@
 !pyproject.toml
 !uv.lock
 !src
+!containers
+!containers/certs
+!containers/certs/*
 **/__pycache__
