@@ -76,32 +76,18 @@ def _sync_markdown(run: Run, config: Config, services: Services, repo: Path) -> 
     return text, bool(failed) and not converted
 
 
-def _commit_and_push(run: Run, config: Config, repo: Path) -> str:
-    """Return a summary."""
+def _commit(run: Run, repo: Path) -> str:
+    """Commit the Markdown changes, which the next steps diff. Return a summary."""
     counts = run.report["counts"]
     commit = git_utils.commit_all(
         repo,
         f"Lisa ingestion: {counts.get('converted', 0)} converted, {counts.get('moved', 0)} moved, "
         f"{counts.get('deleted', 0)} deleted",
     )
-    if commit:
-        run.log(f"Committed {commit}")
-    committed = f"committed {commit[:7]}" if commit else "nothing to commit"
-    if not config.ingestion.git_auto_push:
-        return f"{committed}, push disabled"
-    result = git_utils.push(repo, git_utils.auth_from_config(config))
-    run.report["push_ok"] = result.ok
-    if result.ok:
-        return f"{committed}, pushed"
-    message = f"git push: {result.message}"
-    if remote := git_utils.local_remote(repo):
-        message += (
-            f"\nHint: the remote '{remote}' is a folder on your computer, which the ingestion "
-            "container cannot see. Use an HTTPS or SSH remote (git remote set-url origin <url>), "
-            "or untick git_auto_push and push from your computer."
-        )
-    run.error(message)
-    return f"{committed}, push failed"
+    if not commit:
+        return "nothing to commit"
+    run.log(f"Committed {commit}")
+    return f"committed {commit[:7]}"
 
 
 def _run_steps(run: Run, config: Config, services: Services) -> int:
@@ -110,9 +96,6 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
     repo, ontology_repo = markdown_dir(), ontology_dir()
 
     run.step("pre-flight")
-    pulled = git_utils.pull_ff_only(ontology_repo, git_utils.auth_from_config(config))
-    if not pulled.ok:
-        run.warning(f"ontology not updated: {pulled.message}")
     ontology = None
     if not config.ingestion.enable_neo4j:
         run.end_step("ontology not needed, Neo4j is disabled")
@@ -135,7 +118,7 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
         notes.append("synchronisation with Drive failed")
         run.error(f"Markdown step: {exc}")
     try:
-        notes.append(_commit_and_push(run, config, repo))
+        notes.append(_commit(run, repo))
         head = git_utils.head_commit(repo)
     except git_utils.GitError as exc:
         run.error(f"Markdown repository: {exc}")

@@ -33,10 +33,6 @@
       <dt>Last commit</dt>
       <dd>{% if repo.commit %}<code>{{ repo.commit.hash }}</code> {{ repo.commit.subject }} ({{ repo.commit.date }}){% else %}none{% endif %}</dd>
       <dt>Uncommitted changes</dt><dd>{{ repo.changes }}</dd>
-      <dt>Remote</dt><dd>{{ repo.remote or "none" }}</dd>
-      {% if repo.ahead is not none %}
-      <dt>Since last fetch</dt><dd>{{ repo.ahead }} ahead, {{ repo.behind }} behind</dd>
-      {% endif %}
     </dl>
   {% endif %}
 </section>

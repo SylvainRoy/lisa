@@ -21,8 +21,6 @@ HEADER = (
 class SecurityConfig:
     db_password: str = ""
     mcp_bearer_token: str = ""
-    # For git push/pull over HTTPS; alternatively put an SSH key at config/id_ed25519.
-    github_token: str = ""
 
 
 @dataclass
@@ -48,7 +46,6 @@ class ModelsConfig:
 class IngestionConfig:
     chunk_size: int = 2000
     chunk_overlap: int = 200
-    git_auto_push: bool = True
     ontology_file: str = "personal_life.yaml"
     enable_neo4j: bool = True
 

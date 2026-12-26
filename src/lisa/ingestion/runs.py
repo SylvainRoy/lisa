@@ -51,7 +51,6 @@ class Run:
             "progress": "",
             "trigger": trigger,
             "git_commit": None,
-            "push_ok": None,
             "counts": {},
             "steps": [
                 {

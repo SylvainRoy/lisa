@@ -85,34 +85,3 @@ def test_directory_inside_another_repo_is_rejected(repo):
 
     with pytest.raises(GitError, match="not a git repository"):
         git_utils.commit_all(nested, "must not commit into the parent")
-    assert git_utils.push(nested).ok is False
-
-
-def test_push_and_pull(tmp_path, repo):
-    remote = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
-    (repo / "a.md").write_text("a")
-    git_utils.commit_all(repo, "a")
-
-    assert git_utils.push(repo).ok is False
-    assert git_utils.pull_ff_only(repo).ok is True
-
-    git(repo, "remote", "add", "origin", str(remote))
-    git(repo, "push", "-q", "-u", "origin", "main")
-    other = tmp_path / "other"
-    subprocess.run(["git", "clone", "-q", str(remote), str(other)], check=True)
-    (other / "b.md").write_text("b")
-    git_utils.commit_all(other, "b")
-
-    assert git_utils.push(other).ok is True
-    assert git_utils.pull_ff_only(repo).ok is True
-    assert (repo / "b.md").exists()
-
-    (repo / "c.md").write_text("c")
-    git_utils.commit_all(repo, "c")
-    (other / "d.md").write_text("d")
-    git_utils.commit_all(other, "d")
-    assert git_utils.push(other).ok is True
-
-    assert git_utils.push(repo).ok is False
-    assert git_utils.pull_ff_only(repo).ok is False

@@ -27,7 +27,7 @@ Browser ─────────► web ──► configuration, Google login
 All state is in one directory, `LISA_DATA_DIR` (default: `./lisa-data`):
 
 ```
-config/     config.toml, google_token.json, SSH key (secrets)
+config/     config.toml, google_token.json (secrets)
 markdown/   your pdftomd git repository, with .pdftomd-manifest.json
 ontology/   your ontology git repository, with personal_life.yaml
 redis/      Redis data
@@ -89,7 +89,7 @@ or click **Check for new documents** in the web UI. In the `drive` result:
 - `deleted` should be empty, or list only files you removed from Drive.
 
 **Do not run the ingestion if the result looks wrong.** A wrong folder ID can delete the Markdown
-files that match nothing, then commit and push the deletion.
+files that match nothing, then commit the deletion.
 
 `index` and `graph` list every document before the first run: each one is then embedded and
 analysed with Gemini, which takes time and is billed.
@@ -136,23 +136,11 @@ links. Entities and relationships imported from the file stay.
 
 `export-graph` writes the graph back in the same format, to the terminal or to a file.
 
-## Git push
+## Git repositories
 
-Each ingestion run that changes documents makes one commit in `markdown/` and pushes it
-(`git_auto_push`). The `ontology/` repository is pulled at each run with the same credentials. Use
-either:
-
-- **HTTPS remote on github.com:** set `github_token` in the `[security]` section (a fine-grained
-  token with read and write access to the repository contents);
-- **SSH remote:** put a private key without passphrase at `$LISA_DATA_DIR/config/id_ed25519`,
-  run `chmod 600` on it, and add the public key to your Git host.
-
-A failed push does not stop a run; it is reported as `partial`. Without a remote, set
-`git_auto_push` to `false`.
-
-The push runs inside the ingestion container, so a remote that is a folder on your computer
-cannot work: change it with `git -C "$LISA_DATA_DIR/markdown" remote set-url origin <url>`, or
-set `git_auto_push` to `false` and push from your computer.
+Lisa is the source of truth for `markdown/` and `ontology/`: it never pushes or pulls them. Each
+ingestion run that changes documents makes a local commit in `markdown/`, which later runs compare
+to find what changed. To copy or back up either repository, use git from your computer.
 
 ## MCP clients
 

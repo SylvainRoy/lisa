@@ -13,7 +13,6 @@ from lisa.common.config import Config
 SECRETS = {
     "security.db_password",
     "security.mcp_bearer_token",
-    "security.github_token",
     "google.oauth_client_secret",
     "google.gemini_api_key",
 }
@@ -21,7 +20,6 @@ NOT_CLEARABLE = {"security.db_password"}
 HELP = {
     "security.db_password": "Neo4j keeps its first password: change it there too, then restart.",
     "security.mcp_bearer_token": "Empty: no authentication. Restart mcp after a change.",
-    "security.github_token": "For git over HTTPS, or put an SSH key at config/id_ed25519.",
     "google.drive_root_folder_id": "The last part of the folder's URL in Google Drive.",
     "ingestion.enable_neo4j": "Unticked: ingestion no longer extracts documents into Neo4j.",
     "urls.web_ui_url": "Register <web_ui_url>/auth/google/callback as redirect URI in Google.",

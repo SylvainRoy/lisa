@@ -17,7 +17,7 @@ from lisa.web.services import Services
 
 BASE = "http://127.0.0.1:8080"
 ORIGIN = {"origin": BASE}
-SECRET_VALUES = ["db-password-1", "bearer-secret", "github-secret", "oauth-secret", "gemini-secret"]
+SECRET_VALUES = ["db-password-1", "bearer-secret", "oauth-secret", "gemini-secret"]
 
 
 class Http:
@@ -53,7 +53,6 @@ def web(world):
         .read_text()
         .replace(config.security.db_password, "db-password-1")
         .replace('mcp_bearer_token = ""', 'mcp_bearer_token = "bearer-secret"')
-        .replace('github_token = ""', 'github_token = "github-secret"')
         .replace('oauth_client_id = ""', 'oauth_client_id = "client-id"')
         .replace('oauth_client_secret = ""', 'oauth_client_secret = "oauth-secret"')
         .replace('gemini_api_key = ""', 'gemini_api_key = "gemini-secret"')
@@ -139,18 +138,18 @@ def test_saving_keeps_blank_secrets(web):
     assert config.security.db_password == "db-password-1"
     assert config.security.mcp_bearer_token == "bearer-secret"
     assert config.google.oauth_client_secret == "oauth-secret"
-    assert config.ingestion.git_auto_push is True
+    assert config.ingestion.enable_neo4j is True
     assert "Lisa configuration" in config_path().read_text()
 
 
 def test_secrets_can_be_removed_and_checkboxes_unticked(web):
     data = form(**{"clear:security.mcp_bearer_token": "on", "clear:security.db_password": "on"})
-    del data["ingestion.git_auto_push"]
+    del data["ingestion.enable_neo4j"]
     web.client.post("/config", data=data, headers=ORIGIN)
     config = load_config()
     assert config.security.mcp_bearer_token == ""
     assert config.security.db_password == "db-password-1"
-    assert config.ingestion.git_auto_push is False
+    assert config.ingestion.enable_neo4j is False
 
 
 @pytest.mark.parametrize(
@@ -199,11 +198,9 @@ def test_ontology_status(web):
     ontology = web.world.markdown.parent / "ontology"
     git(ontology, "add", "ontology.yaml")
     git(ontology, "commit", "-qm", "first ontology")
-    git(ontology, "remote", "add", "origin", "https://user:tok@example.org/o.git")
     (ontology / "new.txt").write_text("x")
     text = web.client.get("/config").text
     assert "first ontology" in text and "loads" in text and "main" in text
-    assert "https://example.org/o.git" in text and "tok@" not in text
     (ontology / "ontology.yaml").unlink()
     assert "unusable" in web.client.get("/config").text
 
@@ -323,7 +320,6 @@ def test_history_shows_ten_reports(web):
                 "errors": ["boom"],
                 "counts": {"converted": 1},
                 "log_lines": [],
-                "push_ok": False,
                 "git_commit": None,
                 "started_at": "s",
                 "finished_at": "f",

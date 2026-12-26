@@ -170,5 +170,4 @@ def world(tmp_path, monkeypatch) -> World:
     init_repo(data / "ontology")
     shutil.copy(ONTOLOGY, data / "ontology" / "ontology.yaml")
     world = World(data)
-    world.config.ingestion.git_auto_push = False
     return world

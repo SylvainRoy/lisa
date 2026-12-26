@@ -3,7 +3,7 @@
 <p>No report yet.</p>
 {% else %}
 <table>
-  <thead><tr><th>Started</th><th>Finished</th><th>Trigger</th><th>Status</th><th>Steps</th><th>Push</th><th>Details</th></tr></thead>
+  <thead><tr><th>Started</th><th>Finished</th><th>Trigger</th><th>Status</th><th>Steps</th><th>Details</th></tr></thead>
   <tbody>
     {% for report in history %}
     <tr>
@@ -14,7 +14,6 @@
       <td>
         {% for step in report.steps %}<span class="badge {{ step.status }}">{{ step.name }}: {{ step.status }}</span> {% else %}–{% endfor %}
       </td>
-      <td>{{ {true: "ok", false: "failed"}.get(report.push_ok, "–") }}</td>
       <td>
         <details>
           <summary>{{ report.errors | length }} error(s)</summary>

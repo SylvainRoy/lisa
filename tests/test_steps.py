@@ -1,7 +1,3 @@
-import pytest
-from conftest import git
-
-from lisa.common import git_utils
 from lisa.common.config import config_path, load_config
 from lisa.ingestion import pipeline, runs
 
@@ -76,34 +72,6 @@ def test_an_interrupted_run_leaves_no_step_open(world):
     report = runs.current_status(world.redis)["run"]
 
     assert statuses(report) == ["skipped", "error", "skipped", "skipped"]
-
-
-@pytest.mark.parametrize(
-    ("url", "local"),
-    [
-        ("../../john/repository.md", True),
-        ("/Users/me/repository", True),
-        ("file:///srv/repo", True),
-        ("https://github.com/me/repo.git", False),
-        ("git@github.com:me/repo.git", False),
-    ],
-)
-def test_local_remote(world, url, local):
-    git(world.markdown, "remote", "add", "origin", url)
-    assert git_utils.local_remote(world.markdown) == (url if local else None)
-
-
-def test_push_to_an_unreachable_folder_gives_a_hint(world):
-    git(world.markdown, "remote", "add", "origin", "../../nowhere/repository.md")
-    git(world.markdown, "config", "push.default", "current")
-    world.config.ingestion.git_auto_push = True
-    world.drive.add("a", "a.pdf", "alpha")
-
-    report = pipeline.run_ingestion("test", world.services)
-
-    markdown = steps(report)["markdown"]
-    assert markdown["status"] == "warning" and "push failed" in markdown["summary"]
-    assert "Hint: the remote '../../nowhere/repository.md'" in markdown["errors"][0]
 
 
 def test_retired_models_in_an_existing_file_are_replaced(world):

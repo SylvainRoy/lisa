@@ -2,10 +2,10 @@ import json
 import time
 
 import pytest
-from conftest import git, init_repo
+from conftest import git
 from fastapi.testclient import TestClient
 
-from lisa.common import git_utils, redis_client
+from lisa.common import redis_client
 from lisa.common.retry import TransientError, with_retry
 from lisa.ingestion import pipeline, runs, worker
 from lisa.ingestion.chunker import chunk_markdown
@@ -95,60 +95,6 @@ def test_drive_failure_still_indexes_the_repository(world):
     assert report["status"] == "partial"
     assert "drive_root_folder_id" in report["errors"][0]
     assert chunks_of(world, "manual.md")
-
-
-def test_push_failure_is_reported_and_does_not_stop_the_run(world):
-    world.config.ingestion.git_auto_push = True
-    world.drive.add("a", "a.pdf", "alpha")
-
-    report = ingest(world)
-
-    assert report["push_ok"] is False
-    assert report["status"] == "partial"
-    assert chunks_of(world, "a.md")
-
-
-def test_push_to_remote(world, tmp_path):
-    remote = tmp_path / "remote.git"
-    init_repo(remote)
-    git(remote, "config", "receive.denyCurrentBranch", "ignore")
-    git(world.markdown, "remote", "add", "origin", str(remote))
-    git(world.markdown, "config", "push.default", "current")
-    world.config.ingestion.git_auto_push = True
-    world.drive.add("a", "a.pdf", "alpha")
-
-    assert ingest(world)["push_ok"] is True
-    assert len(commits(remote)) == 1
-
-
-def test_git_auth_keeps_the_token_out_of_arguments(world, monkeypatch):
-    seen = []
-    real = git_utils.subprocess.run
-
-    def spy(command, **kwargs):
-        seen.append((command, kwargs["env"]))
-        return real(command, **kwargs)
-
-    monkeypatch.setattr(git_utils.subprocess, "run", spy)
-    world.config.security.github_token = "not-a-real-token"
-    config_dir = world.markdown.parent / "config"
-    config_dir.mkdir()
-    (config_dir / "id_ed25519").write_text("key")
-
-    git_utils.push(world.markdown, git_utils.auth_from_config(world.config))
-
-    command, env = seen[-1]
-    assert "not-a-real-token" not in " ".join(command)
-    assert env["LISA_GIT_TOKEN"] == "not-a-real-token"
-    assert str(config_dir / "id_ed25519") in env["GIT_SSH_COMMAND"]
-    filled = real(
-        [*command[: command.index("push")], "credential", "fill"],
-        input="protocol=https\nhost=github.com\n\n",
-        capture_output=True,
-        text=True,
-        env=env,
-    ).stdout
-    assert "password=not-a-real-token" in filled
 
 
 def test_logs_are_capped_at_ten(world):

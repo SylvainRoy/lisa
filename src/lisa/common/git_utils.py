@@ -1,24 +1,12 @@
 """Git operations on the markdown and ontology repositories."""
 
-import logging
 import os
-import shlex
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
-from lisa.common.config import Config, config_dir
-
-logger = logging.getLogger(__name__)
-
-NETWORK_TIMEOUT = 120
 FALLBACK_IDENTITY = ("Lisa", "lisa@localhost")
-SSH_KEY_FILE = "id_ed25519"
-TOKEN_ENV = "LISA_GIT_TOKEN"
-# The token is read from the environment so it never appears in argv or .git/config.
-TOKEN_HELPER = f'!f() {{ echo username=x-access-token; echo "password=${TOKEN_ENV}"; }}; f'
 
 
 class GitError(RuntimeError):
@@ -32,63 +20,17 @@ class Change:
     old_path: str | None = None
 
 
-@dataclass(frozen=True)
-class GitAuth:
-    github_token: str = ""
-    ssh_key: Path | None = None
-
-
-def auth_from_config(config: Config) -> GitAuth:
-    key = config_dir() / SSH_KEY_FILE
-    return GitAuth(config.security.github_token, key if key.is_file() else None)
-
-
-@dataclass(frozen=True)
-class SyncResult:
-    ok: bool
-    message: str
-
-
-def _run(
-    repo: Path,
-    *args: str,
-    timeout: float | None = None,
-    check: bool = True,
-    auth: GitAuth | None = None,
-) -> subprocess.CompletedProcess[str]:
+def _run(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C.UTF-8"}
-    options: list[str] = []
-    if auth and auth.github_token:
-        env[TOKEN_ENV] = auth.github_token
-        key = "credential.https://github.com.helper"
-        options = ["-c", f"{key}=", "-c", f"{key}={TOKEN_HELPER}"]
-    if auth and auth.ssh_key:
-        known_hosts = auth.ssh_key.with_name("known_hosts")
-        env["GIT_SSH_COMMAND"] = shlex.join(
-            [
-                "ssh",
-                "-i",
-                str(auth.ssh_key),
-                "-o",
-                "IdentitiesOnly=yes",
-                "-o",
-                "BatchMode=yes",
-                "-o",
-                "StrictHostKeyChecking=accept-new",
-                "-o",
-                f"UserKnownHostsFile={known_hosts}",
-            ]
-        )
     try:
         result = subprocess.run(
-            ["git", "-C", str(repo), *options, *args],
+            ["git", "-C", str(repo), *args],
             capture_output=True,
             text=True,
             errors="surrogateescape",
             env=env,
-            timeout=timeout,
         )
-    except (OSError, subprocess.TimeoutExpired) as exc:
+    except OSError as exc:
         raise GitError(f"git {args[0]} failed: {exc}") from exc
     if check and result.returncode != 0:
         raise GitError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
@@ -112,7 +54,7 @@ def head_commit(repo: Path) -> str | None:
 
 
 def repo_status(repo: Path) -> dict[str, Any]:
-    """Branch, last commit, local changes and distance to the upstream as last fetched."""
+    """Branch, last commit and local changes."""
     ensure_repo(repo)
 
     def output(*args: str) -> str:
@@ -120,10 +62,6 @@ def repo_status(repo: Path) -> dict[str, Any]:
         return result.stdout.strip() if result.returncode == 0 else ""
 
     commit = output("log", "-1", "--format=%h%x00%cI%x00%s").split("\0")
-    counts = output("rev-list", "--left-right", "--count", "HEAD...@{upstream}").split()
-    remote = urlsplit(output("remote", "get-url", "origin"))
-    if remote.scheme in ("http", "https"):  # may embed a token
-        remote = remote._replace(netloc=remote.netloc.rsplit("@", 1)[-1])
     changes = _run(repo, "--no-optional-locks", "status", "--porcelain").stdout
     return {
         "branch": output("symbolic-ref", "--short", "-q", "HEAD") or "(detached)",
@@ -131,9 +69,6 @@ def repo_status(repo: Path) -> dict[str, Any]:
         if len(commit) == 3
         else None,
         "changes": len(changes.splitlines()),
-        "remote": remote.geturl(),
-        "ahead": int(counts[0]) if counts else None,
-        "behind": int(counts[1]) if counts else None,
     }
 
 
@@ -149,47 +84,6 @@ def commit_all(repo: Path, message: str) -> str | None:
             identity += ["-c", f"{key}={value}"]
     _run(repo, *identity, "commit", "--quiet", "-m", message)
     return head_commit(repo)
-
-
-def _sync(repo: Path, auth: GitAuth | None, *args: str) -> SyncResult:
-    """Run a network command, reporting failure instead of raising."""
-    try:
-        ensure_repo(repo)
-        result = _run(repo, *args, timeout=NETWORK_TIMEOUT, auth=auth)
-    except GitError as exc:
-        logger.warning("%s", exc)
-        return SyncResult(False, str(exc))
-    return SyncResult(True, (result.stdout + result.stderr).strip())
-
-
-def local_remote(repo: Path) -> str | None:
-    """The URL of `origin` if it is a path on this machine."""
-    url = _run(repo, "remote", "get-url", "origin", check=False).stdout.strip()
-    if url.startswith("file://"):
-        return url
-    # "host:path" is SSH: a colon before the first slash.
-    if not url or "://" in url or ":" in url.split("/", 1)[0]:
-        return None
-    return url
-
-
-def push(repo: Path, auth: GitAuth | None = None) -> SyncResult:
-    return _sync(repo, auth, "push")
-
-
-def pull_ff_only(repo: Path, auth: GitAuth | None = None) -> SyncResult:
-    try:
-        ensure_repo(repo)
-        if not _run(repo, "remote").stdout.strip():
-            return SyncResult(True, "no remote configured")
-    except GitError as exc:
-        logger.warning("%s", exc)
-        return SyncResult(False, str(exc))
-    try:
-        _run(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
-    except GitError:
-        return SyncResult(True, "no upstream tracking branch")
-    return _sync(repo, auth, "pull", "--ff-only")
 
 
 def diff_name_status(

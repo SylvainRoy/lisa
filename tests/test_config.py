@@ -21,7 +21,7 @@ def test_first_load_generates_file_with_password(data_dir):
     assert re.fullmatch(r"[0-9a-f]{48}", config.security.db_password)
     assert config.security.mcp_bearer_token == ""
     assert config.models.ocr_model == "gemini-3.5-flash-lite"
-    assert config.ingestion.git_auto_push is True
+    assert config.ingestion.enable_neo4j is True
     assert config.urls.web_ui_url == "http://127.0.0.1:8080"
     assert stat.S_IMODE(config_path().stat().st_mode) == 0o600
     assert [p.name for p in config_path().parent.iterdir()] == ["config.toml"]
@@ -69,7 +69,16 @@ def test_partial_file_gets_defaults_and_a_persisted_password():
 
 def test_wrong_type_is_rejected():
     config_path().parent.mkdir(parents=True)
-    config_path().write_text("[ingestion]\ngit_auto_push = 'false'\n")
+    config_path().write_text("[ingestion]\nenable_neo4j = 'false'\n")
 
-    with pytest.raises(ValueError, match="git_auto_push must be of type bool"):
+    with pytest.raises(ValueError, match="enable_neo4j must be of type bool"):
         load_config()
+
+
+def test_removed_git_settings_are_ignored():
+    config_path().parent.mkdir(parents=True)
+    config_path().write_text(
+        '[security]\ngithub_token = "old"\n[ingestion]\ngit_auto_push = false\nchunk_size = 900\n'
+    )
+
+    assert load_config().ingestion.chunk_size == 900
