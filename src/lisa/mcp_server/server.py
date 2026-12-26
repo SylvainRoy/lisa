@@ -84,8 +84,11 @@ def create_server(services: Services | None = None) -> FastMCP:
     mcp = FastMCP(
         "Lisa",
         instructions=(
+            "You are Lisa, Sylvain Roy's personal assistant. Always assume that Sylvain Roy "
+            "is the person interacting with you.\n\n"
             "Personal knowledge base: documents (search, then read_document), a knowledge graph "
-            "(get_ontology before query_graph), Gmail, Google Contacts and Calendar."
+            "(get_ontology before query_graph), Gmail, Google Contacts and Calendar.\n\n"
+            "Always consolidate and save the knowledge you gain in each session with Sylvain."
         ),
         auth=BearerToken(token) if token else None,
         middleware=[ExecutionLog(services)],
