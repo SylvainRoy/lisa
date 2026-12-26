@@ -1,8 +1,9 @@
+{% from "_steps.html" import steps_table %}
 {% if not history %}
 <p>No report yet.</p>
 {% else %}
 <table>
-  <thead><tr><th>Started</th><th>Finished</th><th>Trigger</th><th>Status</th><th>Push</th><th>Details</th></tr></thead>
+  <thead><tr><th>Started</th><th>Finished</th><th>Trigger</th><th>Status</th><th>Steps</th><th>Push</th><th>Details</th></tr></thead>
   <tbody>
     {% for report in history %}
     <tr>
@@ -10,13 +11,20 @@
       <td>{{ report.finished_at }}</td>
       <td>{{ report.trigger }}</td>
       <td><span class="badge {{ report.status }}">{{ report.status }}</span></td>
+      <td>
+        {% for step in report.steps %}<span class="badge {{ step.status }}">{{ step.name }}: {{ step.status }}</span> {% else %}–{% endfor %}
+      </td>
       <td>{{ {true: "ok", false: "failed"}.get(report.push_ok, "–") }}</td>
       <td>
         <details>
           <summary>{{ report.errors | length }} error(s)</summary>
           <p>Commit: <code>{{ (report.git_commit or "none")[:10] }}</code></p>
+          {% if report.steps %}
+          {{ steps_table(report.steps) }}
+          {% else %}
           {% if report.counts %}
           <dl>{% for name, value in report.counts.items() %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+          {% endif %}
           {% endif %}
           {% if report.errors %}<pre class="error">{{ report.errors | join("\n") }}</pre>{% endif %}
           <pre class="log">{{ report.log_lines | join("\n") }}</pre>

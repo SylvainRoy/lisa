@@ -1,3 +1,4 @@
+{% from "_steps.html" import steps_table %}
 <div id="status" hx-get="/ingestion/status?seen={{ token | urlencode }}" hx-swap="outerHTML"
      hx-trigger="every {{ '2s' if running else '10s' }}, ingestion-changed from:body">
   {% if error %}
@@ -10,6 +11,7 @@
       {% if running %}step <strong>{{ run.step }}</strong>: {{ run.progress }}
       {% else %}last run finished {{ run.finished_at or "without a report" }}{% endif %}
     </p>
+    {% if run.steps %}{{ steps_table(run.steps) }}{% endif %}
     {% if running %}<pre class="log">{{ lines | join("\n") }}</pre>{% endif %}
   {% endif %}
 </div>

@@ -3,6 +3,7 @@
 import json
 import logging
 import threading
+import time
 import uuid
 from typing import Any
 
@@ -16,6 +17,7 @@ CURRENT_KEY = "lisa:ingestion:current"
 EVENTS_CHANNEL = "lisa:ingestion:events"
 LOCK_TTL = 120
 MAX_LOG_LINES = 500
+STEPS = ("pre-flight", "markdown", "redis", "neo4j")
 
 RELEASE_SCRIPT = (
     "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0"
@@ -51,9 +53,23 @@ class Run:
             "git_commit": None,
             "push_ok": None,
             "counts": {},
+            "steps": [
+                {
+                    "name": name,
+                    "status": "pending",
+                    "summary": "",
+                    "counts": {},
+                    "duration_s": None,
+                    "errors": [],
+                    "warnings": [],
+                }
+                for name in STEPS
+            ],
             "errors": [],
             "log_lines": [],
         }
+        self._current: dict[str, Any] | None = None
+        self._step_started = 0.0
         self._mutex = threading.Lock()
         self._done = threading.Event()
         self._heartbeat = threading.Thread(target=self._keep_lock, daemon=True)
@@ -84,16 +100,54 @@ class Run:
             self.report["progress"] = message
             self._publish()
 
+    def _find(self, name: str) -> dict[str, Any]:
+        return next(step for step in self.report["steps"] if step["name"] == name)
+
     def step(self, name: str) -> None:
+        self._current = self._find(name)
+        self._current["status"] = "running"
+        self._step_started = time.monotonic()
         self.report["step"] = name
         self.log(f"Step: {name}")
 
+    def end_step(self, summary: str, *, failed: bool = False) -> None:
+        step, self._current = self._current, None
+        if step is None:
+            return
+        status = "warning" if step["errors"] or step["warnings"] else "ok"
+        step.update(
+            status="error" if failed else status,
+            summary=summary,
+            duration_s=round(time.monotonic() - self._step_started, 1),
+        )
+        self.log(f"{step['name']}: {step['status']} - {summary}")
+
+    def skip(self, name: str, reason: str) -> None:
+        self._find(name).update(status="skipped", summary=reason)
+        self.log(f"{name}: skipped - {reason}")
+
+    def count(self, **counts: int) -> None:
+        self.report["counts"].update(counts)
+        if self._current is not None:
+            self._current["counts"].update(counts)
+
+    def warning(self, message: str) -> None:
+        if self._current is not None:
+            self._current["warnings"].append(message)
+        self.log(f"WARNING {message}")
+
     def error(self, message: str) -> None:
         self.report["errors"].append(message)
+        if self._current is not None:
+            self._current["errors"].append(message)
         self.log(f"ERROR {message}")
 
     def finish(self, status: str) -> dict[str, Any]:
         self._done.set()
+        self.end_step("aborted", failed=True)
+        for step in self.report["steps"]:
+            if step["status"] == "pending":
+                step.update(status="skipped", summary="not reached")
         self.report.update(status=status, step="done", finished_at=utc_now_iso())
         try:
             self._publish()
@@ -114,4 +168,9 @@ def current_status(client: redis.Redis) -> dict[str, Any]:
     running = bool(client.exists(LOCK_KEY))
     if run and run["status"] == "running" and not running:
         run["status"] = "interrupted"
+        for step in run.get("steps", []):
+            if step["status"] == "running":
+                step.update(status="error", summary="interrupted")
+            elif step["status"] == "pending":
+                step.update(status="skipped", summary="not reached")
     return {"state": "running" if running else "idle", "run": run}

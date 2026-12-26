@@ -33,11 +33,15 @@ class GoogleConfig:
     gemini_api_key: str = ""
 
 
+# No longer served to new Gemini API users, but written into earlier config files.
+RETIRED_MODELS = {"gemini-2.5-flash"}
+
+
 @dataclass
 class ModelsConfig:
-    ocr_model: str = "gemini-2.5-flash"
+    ocr_model: str = "gemini-3.5-flash-lite"
     embedding_model: str = "gemini-embedding-001"
-    extraction_model: str = "gemini-2.5-flash"
+    extraction_model: str = "gemini-3.5-flash-lite"
 
 
 @dataclass
@@ -139,6 +143,9 @@ def _parse(document: tomlkit.TOMLDocument) -> Config:
                     f"[{section_field.name}] {item.name} must be of type {expected.__name__}"
                 )
             setattr(section, item.name, value)
+    for name in ("ocr_model", "extraction_model"):
+        if getattr(config.models, name) in RETIRED_MODELS:
+            setattr(config.models, name, getattr(ModelsConfig(), name))
     return config
 
 

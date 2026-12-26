@@ -358,3 +358,16 @@ def test_neo4j_extraction_can_be_disabled(web):
     web.client.post("/config", data=data, headers=ORIGIN)
 
     assert load_config().ingestion.enable_neo4j is False
+
+
+def test_ingestion_page_shows_how_each_step_went(web):
+    run = runs.Run(web.world.redis, "web")
+    run.step("markdown")
+    run.error("Conversion of a.pdf: model <gone>")
+    run.end_step("0 converted, 1 failed", failed=True)
+    live = web.client.get("/ingestion/status").text
+    assert "0 converted, 1 failed" in live and "model &lt;gone&gt;" in live and "pending" in live
+    run.finish("partial")
+
+    page = web.client.get("/ingestion").text
+    assert "markdown: error" in page and "neo4j: skipped" in page

@@ -150,6 +150,10 @@ either:
 A failed push does not stop a run; it is reported as `partial`. Without a remote, set
 `git_auto_push` to `false`.
 
+The push runs inside the ingestion container, so a remote that is a folder on your computer
+cannot work: change it with `git -C "$LISA_DATA_DIR/markdown" remote set-url origin <url>`, or
+set `git_auto_push` to `false` and push from your computer.
+
 ## MCP clients
 
 The server is at `http://127.0.0.1:8000/mcp`. It accepts local requests without authentication

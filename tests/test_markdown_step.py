@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from lisa.ingestion import manifest, markdown_step
+from lisa.ingestion import manifest, markdown_step, pipeline
 from lisa.ingestion.drive import MIME_FOLDER, MIME_SHORTCUT, DriveClient, DriveError
 from lisa.ingestion.export import describe_images
 
@@ -236,3 +236,12 @@ def test_drive_error_aborts_the_walk():
     client = DriveClient(session=Session(lambda url, params: Response(403, text="forbidden")))
     with pytest.raises(DriveError):
         client.list_tree("root")
+
+
+def test_a_doc_without_images_does_not_call_gemini(world):
+    world.drive.add("a", "notes.gdoc", "plain text")
+    world.gemini.ocr = world.gemini.describe_image = None
+
+    report = pipeline.run_ingestion("test", world.services)
+
+    assert report["counts"]["converted"] == 1, report["errors"]

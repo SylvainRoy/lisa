@@ -162,6 +162,17 @@ def _sync(repo: Path, auth: GitAuth | None, *args: str) -> SyncResult:
     return SyncResult(True, (result.stdout + result.stderr).strip())
 
 
+def local_remote(repo: Path) -> str | None:
+    """The URL of `origin` if it is a path on this machine."""
+    url = _run(repo, "remote", "get-url", "origin", check=False).stdout.strip()
+    if url.startswith("file://"):
+        return url
+    # "host:path" is SSH: a colon before the first slash.
+    if not url or "://" in url or ":" in url.split("/", 1)[0]:
+        return None
+    return url
+
+
 def push(repo: Path, auth: GitAuth | None = None) -> SyncResult:
     return _sync(repo, auth, "push")
 

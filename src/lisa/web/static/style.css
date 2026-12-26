@@ -24,7 +24,10 @@ pre.error { color: var(--error); }
 .badge { display: inline-block; padding: 0 .5rem; border-radius: 1rem; font-size: .8rem; background: #e7e9ed; }
 .badge.ok, .badge.success { background: #dcf2e1; color: var(--ok); }
 .badge.error, .badge.failed, .badge.interrupted { background: #fbe1df; color: var(--error); }
-.badge.partial { background: #fdf0cc; color: #8a5a00; }
+.step-error, .step-warning { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .8rem; }
+.step-error { color: var(--error); }
+.step-warning { color: #8a5a00; }
+.badge.partial, .badge.warning { background: #fdf0cc; color: #8a5a00; }
 .badge.running { background: #dde8fb; color: var(--accent); }
 .message { padding: .5rem .8rem; border-radius: 4px; }
 .message.ok { background: #dcf2e1; }

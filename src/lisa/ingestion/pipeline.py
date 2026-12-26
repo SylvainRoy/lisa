@@ -44,7 +44,8 @@ def _list_drive(config: Config, services: Services) -> tuple[DriveClient, list]:
     return drive, drive.list_tree(folder)
 
 
-def _sync_markdown(run: Run, config: Config, services: Services, repo: Path) -> None:
+def _sync_markdown(run: Run, config: Config, services: Services, repo: Path) -> tuple[str, bool]:
+    """Return (summary, whether every conversion failed)."""
     git_utils.ensure_repo(repo)
     drive, files = _list_drive(config, services)
     plan = markdown_step.make_plan(repo, files)
@@ -56,7 +57,7 @@ def _sync_markdown(run: Run, config: Config, services: Services, repo: Path) -> 
         run.log(f"Kept hand-edited Markdown (source changed): {path}")
     converted, failed = markdown_step.execute(repo, plan, drive, services.gemini(config), run.log)
     summary = plan.summary()
-    run.report["counts"].update(
+    run.count(
         converted=converted,
         moved=len(summary["moved"]),
         deleted=len(plan.deleted),
@@ -67,9 +68,16 @@ def _sync_markdown(run: Run, config: Config, services: Services, repo: Path) -> 
     )
     for path, message in failed.items():
         run.error(f"Conversion of {path}: {message}")
+    text = (
+        f"{len(files)} Drive files: {converted} converted, {len(failed)} failed, "
+        f"{len(summary['moved'])} moved, {len(plan.deleted)} deleted, "
+        f"{summary['up_to_date']} up to date"
+    )
+    return text, bool(failed) and not converted
 
 
-def _commit_and_push(run: Run, config: Config, repo: Path) -> None:
+def _commit_and_push(run: Run, config: Config, repo: Path) -> str:
+    """Return a summary."""
     counts = run.report["counts"]
     commit = git_utils.commit_all(
         repo,
@@ -78,11 +86,22 @@ def _commit_and_push(run: Run, config: Config, repo: Path) -> None:
     )
     if commit:
         run.log(f"Committed {commit}")
-    if config.ingestion.git_auto_push:
-        result = git_utils.push(repo, git_utils.auth_from_config(config))
-        run.report["push_ok"] = result.ok
-        if not result.ok:
-            run.error(f"git push: {result.message}")
+    committed = f"committed {commit[:7]}" if commit else "nothing to commit"
+    if not config.ingestion.git_auto_push:
+        return f"{committed}, push disabled"
+    result = git_utils.push(repo, git_utils.auth_from_config(config))
+    run.report["push_ok"] = result.ok
+    if result.ok:
+        return f"{committed}, pushed"
+    message = f"git push: {result.message}"
+    if remote := git_utils.local_remote(repo):
+        message += (
+            f"\nHint: the remote '{remote}' is a folder on your computer, which the ingestion "
+            "container cannot see. Use an HTTPS or SSH remote (git remote set-url origin <url>), "
+            "or untick git_auto_push and push from your computer."
+        )
+    run.error(message)
+    return f"{committed}, push failed"
 
 
 def _run_steps(run: Run, config: Config, services: Services) -> int:
@@ -93,59 +112,87 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
     run.step("pre-flight")
     pulled = git_utils.pull_ff_only(ontology_repo, git_utils.auth_from_config(config))
     if not pulled.ok:
-        run.log(f"WARNING ontology not updated: {pulled.message}")
+        run.warning(f"ontology not updated: {pulled.message}")
     ontology = None
-    if config.ingestion.enable_neo4j:
+    if not config.ingestion.enable_neo4j:
+        run.end_step("ontology not needed, Neo4j is disabled")
+    else:
         try:
             ontology = Ontology(ontology_repo / config.ingestion.ontology_file)
+            run.end_step("ontology loaded")
         except Exception as exc:
             run.error(f"Ontology: {exc}")
+            run.end_step("the ontology could not be loaded", failed=True)
 
     run.step("markdown")
+    notes, failed_all = [], False
     try:
-        _sync_markdown(run, config, services, repo)
+        summary, failed_all = _sync_markdown(run, config, services, repo)
+        notes.append(summary)
     except Exception as exc:
         failed_steps += 1
+        failed_all = True
+        notes.append("synchronisation with Drive failed")
         run.error(f"Markdown step: {exc}")
     try:
-        _commit_and_push(run, config, repo)
+        notes.append(_commit_and_push(run, config, repo))
         head = git_utils.head_commit(repo)
     except git_utils.GitError as exc:
         run.error(f"Markdown repository: {exc}")
+        run.end_step("; ".join([*notes, "the markdown repository is unusable"]), failed=True)
+        for name in ("redis", "neo4j"):
+            run.skip(name, "the markdown repository is unusable")
         return _step_count(config)
+    run.end_step("; ".join(notes), failed=failed_all)
     run.report["git_commit"] = head
+    disabled = "disabled in the configuration ([ingestion] enable_neo4j)"
     if head is None:
-        run.log("The markdown repository has no commit: nothing to index")
+        reason = "the markdown repository has no commit: nothing to index"
+        run.skip("redis", reason)
+        run.skip("neo4j", reason if config.ingestion.enable_neo4j else disabled)
         return failed_steps
 
     gemini = services.gemini(config)
-    run.step("index")
+    run.step("redis")
     try:
         client = services.redis(config)
         counts, failed = index_documents(repo, head, client, gemini, config, run.log)
-        run.report["counts"].update(counts, index_failed=len(failed))
+        run.count(**counts, index_failed=len(failed))
         for path, message in failed.items():
             run.error(f"Indexing of {path}: {message}")
+        run.end_step(
+            f"{counts['indexed']} documents indexed, {counts['deindexed']} removed, "
+            f"{len(failed)} failed",
+            failed=bool(failed) and not counts["indexed"],
+        )
     except Exception as exc:
         failed_steps += 1
         run.error(f"Index step: {exc}")
+        run.end_step("indexing failed", failed=True)
 
     if not config.ingestion.enable_neo4j:
-        run.log("Neo4j extraction is disabled ([ingestion] enable_neo4j)")
+        run.skip("neo4j", disabled)
         return failed_steps
 
-    run.step("graph")
+    run.step("neo4j")
     try:
         if ontology is None:
             raise RuntimeError("skipped, the ontology could not be loaded")
         with services.neo4j(config) as neo4j:
             counts, failed = GraphStep(repo, neo4j, gemini, ontology, run.log).run(head)
-        run.report["counts"].update(counts, extraction_failed=len(failed))
+        run.count(**counts, extraction_failed=len(failed))
         for path, message in failed.items():
             run.error(f"Extraction of {path}: {message}")
+        run.end_step(
+            f"{counts['extracted']} documents extracted, {counts['removed']} removed, "
+            f"{len(failed)} failed, {counts['entities']} entities, "
+            f"{counts['relations']} relationships",
+            failed=bool(failed) and not counts["extracted"],
+        )
     except Exception as exc:
         failed_steps += 1
         run.error(f"Graph step: {exc}")
+        run.end_step("extraction failed", failed=True)
     return failed_steps
 
 

@@ -1,0 +1,20 @@
+{% macro steps_table(steps) %}
+<table class="steps">
+  <thead><tr><th>Step</th><th>Status</th><th>Outcome</th><th>Duration</th></tr></thead>
+  <tbody>
+    {% for step in steps %}
+    <tr>
+      <td>{{ step.name }}</td>
+      <td><span class="badge {{ step.status }}">{{ step.status }}</span></td>
+      <td>
+        {{ step.summary }}
+        {% for message in step.errors[:5] %}<div class="step-error">{{ message }}</div>{% endfor %}
+        {% if step.errors | length > 5 %}<div class="step-error">… and {{ step.errors | length - 5 }} more errors, see the log.</div>{% endif %}
+        {% for message in step.warnings[:5] %}<div class="step-warning">{{ message }}</div>{% endfor %}
+      </td>
+      <td>{% if step.duration_s is not none %}{{ step.duration_s }} s{% else %}–{% endif %}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}

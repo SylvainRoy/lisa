@@ -20,7 +20,7 @@ def test_first_load_generates_file_with_password(data_dir):
     assert config_path() == data_dir / "config" / "config.toml"
     assert re.fullmatch(r"[0-9a-f]{48}", config.security.db_password)
     assert config.security.mcp_bearer_token == ""
-    assert config.models.ocr_model == "gemini-2.5-flash"
+    assert config.models.ocr_model == "gemini-3.5-flash-lite"
     assert config.ingestion.git_auto_push is True
     assert config.urls.web_ui_url == "http://127.0.0.1:8080"
     assert stat.S_IMODE(config_path().stat().st_mode) == 0o600
