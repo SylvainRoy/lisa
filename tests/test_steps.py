@@ -12,6 +12,19 @@ def statuses(report):
 
 def test_a_successful_run_reports_every_step(world):
     world.drive.add("a", "a.pdf", "alpha")
+    live = []
+
+    def observe(operation):
+        def wrapped(*args, **kwargs):
+            run = runs.current_status(world.redis)["run"]
+            live.append((run["step"], run["progress"]))
+            return operation(*args, **kwargs)
+
+        return wrapped
+
+    world.gemini.ocr = observe(world.gemini.ocr)
+    world.gemini.embed = observe(world.gemini.embed)
+    world.gemini.generate_json = observe(world.gemini.generate_json)
 
     report = pipeline.run_ingestion("test", world.services)
 
@@ -21,6 +34,12 @@ def test_a_successful_run_reports_every_step(world):
     assert "1 converted, 0 failed" in steps(report)["markdown"]["summary"]
     assert "1 documents indexed" in steps(report)["redis"]["summary"]
     assert all(s["duration_s"] is not None for s in report["steps"])
+    assert live == [
+        ("markdown", "converting a.pdf"),
+        ("redis", "indexing a.md"),
+        ("neo4j", "extracting graph from a.md"),
+    ]
+    assert any(line.endswith("loading ontology ontology.yaml") for line in report["log_lines"])
 
 
 def test_failures_are_attached_to_their_step(world):
@@ -41,6 +60,10 @@ def test_failures_are_attached_to_their_step(world):
     assert statuses(report) == ["ok", "warning", "ok", "skipped"]
     assert "b.pdf" in steps(report)["markdown"]["errors"][0]
     assert "disabled" in steps(report)["neo4j"]["summary"]
+    progress = [line.split(" ", 1)[1] for line in report["log_lines"]]
+    failure = next(line for line in progress if line.endswith("FAILED b.pdf: unreadable"))
+    assert progress.index("converting b.pdf") < progress.index(failure)
+    assert not any(line.startswith("extracting graph") for line in progress)
 
 
 def test_a_step_that_achieved_nothing_is_an_error(world):

@@ -306,6 +306,9 @@ def test_run_and_follow_it(web):
 
     updated = web.client.get("/ingestion/status?seen=old:idle").text
     assert 'hx-swap-oob="true"' in updated and ">web<" in updated
+    assert "converting a.pdf" in updated
+    assert "indexing a.md" in updated
+    assert "extracting graph from a.md" in updated
     run_id = runs.current_status(web.world.redis)["run"]["run_id"]
     unchanged = web.client.get(f"/ingestion/status?seen={run_id}:idle").text
     assert "hx-swap-oob" not in unchanged

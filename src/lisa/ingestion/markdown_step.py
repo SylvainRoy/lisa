@@ -184,13 +184,14 @@ def _remove_empty_parents(repo: Path, path: Path) -> None:
         parent.rmdir()
 
 
-def _relocate(repo: Path, plan: Plan) -> None:
+def _relocate(repo: Path, plan: Plan, progress: Callable[[str], None]) -> None:
     """Apply deletions and renames to the outputs and the manifest."""
     entries = plan.entries
     removed = {rel: entries.pop(rel) for rel in plan.deleted}
     moving = [(item, entries.pop(item.old_path)) for item in plan.moved]
     taken = {e.output for e in entries.values()}
-    for entry in removed.values():
+    for rel_path, entry in removed.items():
+        progress(f"removing Markdown for {rel_path}")
         output = repo / entry.output
         if entry.output not in taken and output.is_file():
             output.unlink()
@@ -199,6 +200,7 @@ def _relocate(repo: Path, plan: Plan) -> None:
     # Two passes, so that files swapping names do not overwrite each other.
     staged = []
     for index, (item, entry) in enumerate(moving):
+        progress(f"moving Markdown for {item.old_path} to match {item.file.rel_path}")
         source = repo / entry.output
         temp = None
         if source.is_file():
@@ -228,15 +230,20 @@ def execute(
     progress: Callable[[str], None],
 ) -> tuple[int, dict[str, str]]:
     """Apply the plan, saving the manifest after each file. Return (converted, failures)."""
-    _relocate(repo, plan)
+    _relocate(repo, plan, progress)
     entries = plan.entries
     manifest.save(repo, entries)
     pending = plan.to_convert
     failed: dict[str, str] = {}
     converted = 0
     taken = {e.output for e in entries.values()}
+
+    def convert_file(file: DriveFile) -> tuple[str, str]:
+        progress(f"converting {file.rel_path}")
+        return convert(file, drive, gemini)
+
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        futures = {pool.submit(convert, item.file, drive, gemini): item for item in pending}
+        futures = {pool.submit(convert_file, item.file): item for item in pending}
         for number, future in enumerate(as_completed(futures), 1):
             item = futures[future]
             file = item.file

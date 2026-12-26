@@ -101,6 +101,7 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
         run.end_step("ontology not needed, Neo4j is disabled")
     else:
         try:
+            run.log(f"loading ontology {config.ingestion.ontology_file}")
             ontology = Ontology(ontology_repo / config.ingestion.ontology_file)
             run.end_step("ontology loaded")
         except Exception as exc:

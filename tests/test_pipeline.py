@@ -53,6 +53,10 @@ def test_full_run_then_incremental_runs(world):
     assert again["counts"]["converted"] == 0
     assert (len(world.gemini.embed_calls), len(world.gemini.extract_calls)) == calls
     assert len(commits(world.markdown)) == 1
+    assert not any(
+        line.split(" ", 1)[1].startswith(("converting ", "indexing ", "extracting graph "))
+        for line in again["log_lines"]
+    )
 
     del world.drive.files["a"]
     world.drive.add("b", "renamed.gdoc", "# Bravo\n\nbeta")
@@ -68,6 +72,14 @@ def test_full_run_then_incremental_runs(world):
     deletions = [c for c, _ in world.neo4j.statements if "DETACH DELETE" in c]
     assert len(deletions) == 2
     assert len(commits(world.markdown)) == 2
+    assert {
+        "removing Markdown for a.pdf",
+        "moving Markdown for dir/b.gdoc to match renamed.gdoc",
+        "removing a.md from Redis",
+        "removing dir/b.md from Redis",
+        "removing a.md from Neo4j",
+        "removing dir/b.md from Neo4j",
+    } <= {line.split(" ", 1)[1] for line in third["log_lines"]}
 
 
 def test_failures_are_retried_on_the_next_run(world):

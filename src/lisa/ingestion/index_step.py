@@ -60,6 +60,7 @@ def index_documents(
     )
     counts = {"indexed": 0, "deindexed": 0, "chunks": 0}
     for path in work.removed:
+        progress(f"removing {path} from Redis")
         _delete_chunks(client, path)
         client.srem(STATE_PENDING, path)
         counts["deindexed"] += 1
@@ -81,6 +82,7 @@ def index_documents(
                 ]
             )
             if indexed.get(path) != signature:
+                progress(f"indexing {path}")
                 title = _title(text, path)
                 chunks = chunk_markdown(text, settings.chunk_size, settings.chunk_overlap)
                 vectors = gemini.embed(

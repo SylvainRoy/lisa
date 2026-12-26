@@ -363,6 +363,7 @@ class GraphStep:
         )
         counts = {"extracted": 0, "removed": 0, "entities": 0, "relations": 0, "warnings": 0}
         for path in work.removed:
+            self.progress(f"removing {path} from Neo4j")
             self._remove(path)
             counts["removed"] += 1
 
@@ -374,6 +375,7 @@ class GraphStep:
                 text, sha = read_document(self.repo, path)
                 if known.get(path) == sha:
                     continue
+                self.progress(f"extracting graph from {path}")
                 properties, nodes, relations, warnings = self._extract(path, text, sha)
                 url = urls.get(path)
                 slug = doc_hash(path)
