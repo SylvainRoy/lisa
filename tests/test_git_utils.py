@@ -95,7 +95,7 @@ def test_push_and_pull(tmp_path, repo):
     git_utils.commit_all(repo, "a")
 
     assert git_utils.push(repo).ok is False
-    assert git_utils.pull_ff_only(repo).ok is False
+    assert git_utils.pull_ff_only(repo).ok is True
 
     git(repo, "remote", "add", "origin", str(remote))
     git(repo, "push", "-q", "-u", "origin", "main")

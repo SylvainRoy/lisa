@@ -167,6 +167,17 @@ def push(repo: Path, auth: GitAuth | None = None) -> SyncResult:
 
 
 def pull_ff_only(repo: Path, auth: GitAuth | None = None) -> SyncResult:
+    try:
+        ensure_repo(repo)
+        if not _run(repo, "remote").stdout.strip():
+            return SyncResult(True, "no remote configured")
+    except GitError as exc:
+        logger.warning("%s", exc)
+        return SyncResult(False, str(exc))
+    try:
+        _run(repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    except GitError:
+        return SyncResult(True, "no upstream tracking branch")
     return _sync(repo, auth, "pull", "--ff-only")
 
 
