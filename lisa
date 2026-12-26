@@ -89,16 +89,22 @@ case "${1:-}" in
         fi
         file="$(user_path "$2")"
         [ -f "$file" ] || { echo "No such file: $2" >&2; exit 1; }
-        compose exec -T ingestion python -m lisa.ingestion import-graph ${3:+"$3"} < "$file"
+        tmp_host="$LISA_DATA_DIR/config/.import-graph.$$.yaml"
+        tmp_container="/data/config/.import-graph.$$.yaml"
+        trap 'rm -f "$tmp_host"' EXIT
+        cp "$file" "$tmp_host"
+        compose exec -T ingestion python -m lisa.ingestion import-graph "$tmp_container" ${3:+"$3"}
         ;;
     export-graph)
         if [ $# -eq 1 ]; then
             compose exec -T ingestion python -m lisa.ingestion export-graph
         else
             file="$(user_path "$2")"
-            compose exec -T ingestion python -m lisa.ingestion export-graph > "$file.tmp" ||
-                { rm -f "$file.tmp"; exit 1; }
-            mv "$file.tmp" "$file"
+            tmp_host="$LISA_DATA_DIR/config/.export-graph.$$.yaml"
+            tmp_container="/data/config/.export-graph.$$.yaml"
+            trap 'rm -f "$tmp_host"' EXIT
+            compose exec -T ingestion python -m lisa.ingestion export-graph "$tmp_container"
+            mv "$tmp_host" "$file"
         fi
         ;;
     logs)
