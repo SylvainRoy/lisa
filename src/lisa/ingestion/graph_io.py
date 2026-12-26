@@ -6,6 +6,7 @@ carry no `sources`, so ingestion never removes them.
 
 import hashlib
 import json
+import logging
 import re
 import unicodedata
 from collections import Counter
@@ -33,6 +34,8 @@ from lisa.ingestion.ontology import ENTITY_ID_RE, Ontology
 from lisa.ingestion.pipeline import Services
 
 ROOT = "PersonalGraph"
+BATCH_SIZE = 500
+logger = logging.getLogger("lisa.ingestion.graph_io")
 # Evidence slots and the relationship each becomes.
 EVIDENCE = {
     "evidence": "SUPPORTED_BY",
@@ -290,7 +293,11 @@ def import_graph(text: str, mark_head: bool, services: Services | None = None) -
             "CREATE INDEX lisa_document_id IF NOT EXISTS FOR (d:Document) ON (d.id)",
         ):
             neo4j.execute(statement)
-        neo4j.execute_batch(statements)
+        total = len(statements)
+        for start in range(0, total, BATCH_SIZE):
+            chunk = statements[start : start + BATCH_SIZE]
+            neo4j.execute_batch(chunk)
+            logger.info("Imported %d/%d Cypher statements", min(start + len(chunk), total), total)
     return {
         "entities": len(data.nodes),
         "documents": len(data.documents),
