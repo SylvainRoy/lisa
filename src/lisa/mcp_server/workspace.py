@@ -2,8 +2,10 @@
 
 import base64
 import re
+from collections.abc import Callable, Iterator
 from email.message import EmailMessage
 from html.parser import HTMLParser
+from pathlib import PurePosixPath
 from typing import Annotated, Any
 from urllib.parse import quote
 
@@ -12,7 +14,9 @@ from fastmcp.exceptions import ToolError
 from google.auth.exceptions import RefreshError
 from pydantic import Field
 
+from lisa.common.gemini import MIME_TYPES, Gemini, GeminiError
 from lisa.common.google_auth import GoogleLoginRequired, login_url
+from lisa.ingestion.export import MIME_XLSX, xlsx_to_markdown
 from lisa.mcp_server.services import Services
 
 GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me"
@@ -20,6 +24,16 @@ PEOPLE = "https://people.googleapis.com/v1/people:searchContacts"
 EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events"
 CONTACT_FIELDS = "names,emailAddresses,phoneNumbers,organizations,addresses,birthdays"
 MAX_EVENTS = 1000
+MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024
+MAX_ATTACHMENT_TEXT = 100_000
+TEXT_APPLICATION_TYPES = {
+    "application/csv",
+    "application/javascript",
+    "application/json",
+    "application/x-ndjson",
+    "application/xml",
+}
+OCR_SUFFIXES = {mime_type: suffix for suffix, mime_type in MIME_TYPES.items()}
 
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
@@ -86,6 +100,10 @@ class _Text(HTMLParser):
 def _decode(part: dict[str, Any]) -> str:
     data = part["body"]["data"]
     raw = base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
+    return _decode_text(raw, part)
+
+
+def _decode_text(raw: bytes, part: dict[str, Any]) -> str:
     content_type = _headers({"payload": part}).get("content-type", "")
     charset = re.search(r'charset="?([\w.:-]+)', content_type)
     try:
@@ -94,28 +112,105 @@ def _decode(part: dict[str, Any]) -> str:
         return raw.decode("utf-8", errors="replace")
 
 
-def _content(payload: dict[str, Any]) -> tuple[str, list[str]]:
-    """(text body, attachment names); HTML is only used without a plain text part."""
-    plain: list[str] = []
-    html: list[str] = []
-    attachments: list[str] = []
+def _html_to_text(html: str) -> str:
+    parser = _Text()
+    parser.feed(html)
+    parser.close()
+    return re.sub(r"\n\s*\n+", "\n\n", "".join(parser.parts)).strip()
+
+
+def _parts(payload: dict[str, Any]) -> Iterator[dict[str, Any]]:
     stack = [payload]
     while stack:
-        part = stack.pop(0)
-        stack[:0] = part.get("parts", [])
-        if part.get("filename"):
-            attachments.append(part["filename"])
+        part = stack.pop()
+        stack.extend(reversed(part.get("parts", [])))
+        yield part
+
+
+def _is_attachment(part: dict[str, Any]) -> bool:
+    if part.get("filename"):
+        return True
+    disposition = _headers({"payload": part}).get("content-disposition", "")
+    return disposition.split(";", 1)[0].strip().lower() == "attachment"
+
+
+def _attachment_details(part: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "part_id": part.get("partId", ""),
+        "filename": part.get("filename", ""),
+        "mime_type": part.get("mimeType", "application/octet-stream"),
+        "size": part.get("body", {}).get("size", 0),
+    }
+
+
+def _content(payload: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
+    """Text body and attachment metadata; prefer plain text over HTML."""
+    plain: list[str] = []
+    html: list[str] = []
+    attachments: list[dict[str, Any]] = []
+    for part in _parts(payload):
+        if _is_attachment(part):
+            attachments.append(_attachment_details(part))
         elif part.get("body", {}).get("data"):
             if part.get("mimeType") == "text/plain":
                 plain.append(_decode(part))
             elif part.get("mimeType") == "text/html":
                 html.append(_decode(part))
     if not plain and html:
-        parser = _Text()
-        parser.feed("\n".join(html))
-        parser.close()
-        plain = [re.sub(r"\n\s*\n+", "\n\n", "".join(parser.parts)).strip()]
+        plain = [_html_to_text("\n".join(html))]
     return "\n".join(plain), attachments
+
+
+def _message_url(message_id: str) -> str:
+    return f"{GMAIL}/messages/{quote(message_id, safe='')}"
+
+
+def _check_attachment_size(size: int) -> None:
+    if size > MAX_ATTACHMENT_BYTES:
+        raise ToolError("Gmail attachment exceeds the 15 MiB size limit.")
+
+
+def _attachment_bytes(google: Google, url: str, body: dict[str, Any]) -> bytes:
+    _check_attachment_size(body.get("size", 0))
+    if not body.get("data") and (attachment_id := body.get("attachmentId")):
+        body = google.request("GET", f"{url}/attachments/{quote(attachment_id, safe='')}")
+        _check_attachment_size(body.get("size", 0))
+    data = body.get("data")
+    if data is None:
+        raise ToolError("Gmail did not return attachment data.")
+    try:
+        raw = base64.b64decode(data + "=" * (-len(data) % 4), altchars=b"-_", validate=True)
+    except ValueError as exc:
+        raise ToolError("Gmail returned invalid attachment data.") from exc
+    _check_attachment_size(len(raw))
+    return raw
+
+
+def _attachment_text(
+    raw: bytes, part: dict[str, Any], filename: str, mime_type: str, gemini: Callable[[], Gemini]
+) -> str | None:
+    mime = mime_type.split(";", 1)[0].strip().lower()
+    path = PurePosixPath(filename)
+    suffix = path.suffix.lower()
+    if mime == "text/html":
+        return _html_to_text(_decode_text(raw, part))
+    if mime == MIME_XLSX or suffix == ".xlsx":
+        return xlsx_to_markdown(raw, path.stem)
+    if (
+        mime.startswith("text/")
+        or mime in TEXT_APPLICATION_TYPES
+        or mime.endswith(("+json", "+xml"))
+    ):
+        return raw.decode("utf-8", errors="replace")
+    ocr_suffix = OCR_SUFFIXES.get(mime)
+    if ocr_suffix is None and mime in ("", "application/octet-stream") and suffix in MIME_TYPES:
+        ocr_suffix = suffix
+    if ocr_suffix:
+        try:
+            return gemini().ocr(raw, ocr_suffix)
+        except GeminiError as exc:
+            raise ToolError(f"Could not convert Gmail attachment with Gemini: {exc}") from exc
+    return None
 
 
 def _when(value: str, time_zone: str | None) -> dict[str, Any]:
@@ -172,12 +267,51 @@ def register(mcp: FastMCP, services: Services) -> None:
 
     @mcp.tool
     def gmail_read(message_id: str) -> dict[str, Any]:
-        """Headers, text body and attachment names of an email."""
+        """Email headers, text body and attachment part IDs for gmail_read_attachment."""
         message = Google(services).request(
-            "GET", f"{GMAIL}/messages/{quote(message_id, safe='')}", params={"format": "full"}
+            "GET", _message_url(message_id), params={"format": "full"}
         )
         body, attachments = _content(message.get("payload", {}))
-        return {**_summary(message), "body": body, "attachments": attachments}
+        return {
+            **_summary(message),
+            "body": body,
+            "attachments": [item["filename"] for item in attachments if item["filename"]],
+            "attachment_details": attachments,
+        }
+
+    @mcp.tool
+    def gmail_read_attachment(message_id: str, part_id: str) -> dict[str, Any]:
+        """Read one attachment by its part ID from gmail_read, up to 15 MiB.
+
+        Text and XLSX are processed locally. PDFs and supported images are sent to Gemini
+        for conversion to Markdown. Unsupported formats return metadata only.
+        """
+        google = Google(services)
+        url = _message_url(message_id)
+        message = google.request("GET", url, params={"format": "full"})
+        for part in _parts(message.get("payload", {})):
+            if part.get("partId", "") == part_id and _is_attachment(part):
+                break
+        else:
+            raise ToolError(f"No Gmail attachment with part_id {part_id!r} in this message.")
+
+        details = _attachment_details(part)
+        raw = _attachment_bytes(google, url, part.get("body", {}))
+        details["size"] = len(raw)
+        text = _attachment_text(
+            raw,
+            part,
+            details["filename"],
+            details["mime_type"],
+            lambda: services.gemini(google.config),
+        )
+        if text is None:
+            return {**details, "message": "Unsupported Gmail attachment format."}
+        return {
+            **details,
+            "text": text[:MAX_ATTACHMENT_TEXT],
+            "truncated": len(text) > MAX_ATTACHMENT_TEXT,
+        }
 
     @mcp.tool
     def gmail_create_draft(

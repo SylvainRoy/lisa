@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import email
+import io
 import json
 from types import SimpleNamespace
 
@@ -8,9 +9,12 @@ import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from google.auth.exceptions import RefreshError
+from openpyxl import Workbook
 from starlette.testclient import TestClient
 
 from lisa.common import redis_client
+from lisa.common.config import Config
+from lisa.common.gemini import Gemini
 from lisa.common.google_auth import GoogleLoginRequired
 from lisa.ingestion import worker
 from lisa.mcp_server.__main__ import create_app
@@ -26,6 +30,7 @@ TOOLS = {
     "get_ontology",
     "gmail_search",
     "gmail_read",
+    "gmail_read_attachment",
     "gmail_create_draft",
     "contacts_search",
     "calendar_list_events",
@@ -181,6 +186,184 @@ def test_gmail(services, google):
     assert not any("send" in url for _, url, _ in google.calls)
 
 
+def gmail_part(part_id, filename, mime_type, **body):
+    return {"partId": part_id, "filename": filename, "mimeType": mime_type, "body": body}
+
+
+def gmail_message(google, *attachments):
+    google.responses[("GET", "m1")] = {
+        "id": "m1",
+        "payload": {
+            "parts": [
+                gmail_part("0", "", "text/plain", data=b64("Message body")),
+                {"partId": "1", "mimeType": "multipart/mixed", "parts": list(attachments)},
+            ],
+        },
+    }
+
+
+def read_attachment(services, part_id="1.0"):
+    return call(services, "gmail_read_attachment", message_id="m1", part_id=part_id)
+
+
+def test_gmail_attachment_details(services, google):
+    gmail_message(
+        google,
+        gmail_part("1.0", "duplicate.txt", "text/plain", size=5, data=b64("first")),
+        gmail_part("1.1", "duplicate.txt", "text/plain", size=6, data=b64("second")),
+    )
+    read = call(services, "gmail_read", message_id="m1")
+    assert read["body"] == "Message body"
+    assert read["attachments"] == ["duplicate.txt", "duplicate.txt"]
+    assert read["attachment_details"] == [
+        {"part_id": "1.0", "filename": "duplicate.txt", "mime_type": "text/plain", "size": 5},
+        {"part_id": "1.1", "filename": "duplicate.txt", "mime_type": "text/plain", "size": 6},
+    ]
+    assert read_attachment(services, "1.1")["text"] == "second"
+
+
+@pytest.mark.parametrize("data, text", [(b"caf\xc3\xa9\xff", "café�"), (b"", "")])
+def test_gmail_read_inline_attachment(services, google, data, text):
+    part = gmail_part(
+        "1.0", "note.txt", "text/plain", data=base64.urlsafe_b64encode(data).decode()
+    )
+    gmail_message(google, part)
+    assert read_attachment(services) == {
+        "part_id": "1.0",
+        "filename": "note.txt",
+        "mime_type": "text/plain",
+        "size": len(data),
+        "text": text,
+        "truncated": False,
+    }
+    assert google.calls == [
+        (
+            "GET",
+            "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1",
+            {"params": {"format": "full"}},
+        )
+    ]
+
+
+def test_gmail_fetch_attachment(services, google):
+    gmail_message(
+        google, gmail_part("1.0", "file.json", "application/json", size=7, attachmentId="a/b")
+    )
+    google.responses[("GET", "a%2Fb")] = {"size": 7, "data": b64('{"x":1}')}
+    assert read_attachment(services)["text"] == '{"x":1}'
+    assert google.calls[-1] == (
+        "GET",
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages/m1/attachments/a%2Fb",
+        {},
+    )
+
+
+def test_gmail_read_html_attachment(services, google):
+    html = "<p>Hello <b>you</b></p><script>hidden</script><style>also hidden</style>"
+    gmail_message(google, gmail_part("1.0", "note.html", "text/html", data=b64(html)))
+    assert read_attachment(services)["text"] == "Hello you"
+
+
+@pytest.mark.parametrize(
+    "filename, mime_type",
+    [
+        ("report.XLSX", "application/octet-stream"),
+        ("report", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"),
+    ],
+)
+def test_gmail_read_xlsx_attachment(services, google, filename, mime_type):
+    workbook = Workbook()
+    workbook.active.append(["Name", "Value"])
+    workbook.active.append(["Example", 42])
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    data = base64.urlsafe_b64encode(buffer.getvalue()).decode()
+    gmail_message(google, gmail_part("1.0", filename, mime_type, data=data))
+    assert "| Example | 42 |" in read_attachment(services)["text"]
+
+
+@pytest.mark.parametrize(
+    "filename, mime_type, suffix",
+    [("document", "application/pdf", ".pdf"), ("image.png", "image/png", ".png")],
+)
+def test_gmail_read_gemini_attachment(services, google, filename, mime_type, suffix):
+    def ocr(data, extension):
+        assert data == b"file bytes"
+        assert extension == suffix
+        return "# Converted"
+
+    services.gemini = lambda _: SimpleNamespace(ocr=ocr)
+    gmail_message(google, gmail_part("1.0", filename, mime_type, data=b64("file bytes")))
+    assert read_attachment(services)["text"] == "# Converted"
+
+
+def test_gmail_read_attachment_without_gemini_key(services, google):
+    services.gemini = lambda _: Gemini(Config())
+    gmail_message(google, gmail_part("1.0", "note.pdf", "application/pdf", data=b64("pdf")))
+    with pytest.raises(ToolError, match="No Gemini API key"):
+        read_attachment(services)
+
+
+def test_gmail_read_unsupported_attachment(services, google):
+    mime_type = "application/zip"
+    gmail_message(google, gmail_part("1.0", "file.zip", mime_type, data=b64("zip")))
+    assert read_attachment(services) == {
+        "part_id": "1.0",
+        "filename": "file.zip",
+        "mime_type": mime_type,
+        "size": 3,
+        "message": "Unsupported Gmail attachment format.",
+    }
+
+
+@pytest.mark.parametrize("part_id", ["missing", "0"])
+def test_gmail_read_missing_attachment(services, google, part_id):
+    gmail_message(google)
+    assert call(services, "gmail_read", message_id="m1")["attachment_details"] == []
+    with pytest.raises(ToolError, match="No Gmail attachment with part_id"):
+        read_attachment(services, part_id)
+
+
+@pytest.mark.parametrize(
+    "body, error",
+    [
+        ({}, "did not return attachment data"),
+        ({"data": "!"}, "returned invalid attachment data"),
+    ],
+)
+def test_gmail_read_invalid_attachment_data(services, google, body, error):
+    gmail_message(google, gmail_part("1.0", "note.txt", "text/plain", **body))
+    with pytest.raises(ToolError, match=error):
+        read_attachment(services)
+
+
+def test_gmail_rejects_oversized_attachment_before_download(services, google):
+    gmail_message(
+        google,
+        gmail_part("1.0", "large.txt", "text/plain", size=15 * 1024 * 1024 + 1, attachmentId="a1"),
+    )
+    with pytest.raises(ToolError, match="exceeds the 15 MiB size limit"):
+        read_attachment(services)
+    assert len(google.calls) == 1
+
+
+def test_gmail_rejects_oversized_decoded_attachment(services, google):
+    gmail_message(google, gmail_part("1.0", "large.txt", "text/plain", attachmentId="a1"))
+    google.responses[("GET", "a1")] = {"data": b64("x" * (15 * 1024 * 1024 + 1))}
+    with pytest.raises(ToolError, match="exceeds the 15 MiB size limit"):
+        read_attachment(services)
+    assert google.calls[-1][1].endswith("/messages/m1/attachments/a1")
+
+
+def test_gmail_truncates_attachment_text(services, google):
+    text = "é" * 100_001
+    gmail_message(google, gmail_part("1.0", "long.txt", "text/plain", data=b64(text)))
+    result = read_attachment(services)
+    assert result["text"] == text[:100_000]
+    assert result["truncated"] is True
+    assert result["size"] == 200_002
+
+
 def test_contacts_and_calendar(services, google):
     google.responses = {
         ("GET", "people:searchContacts"): {
@@ -210,6 +393,7 @@ def test_contacts_and_calendar(services, google):
     [
         ("gmail_search", {"query": "x"}),
         ("gmail_read", {"message_id": "x"}),
+        ("gmail_read_attachment", {"message_id": "x", "part_id": "1"}),
         ("gmail_create_draft", {"to": "a@b.c", "subject": "s", "body": "b"}),
         ("contacts_search", {"query": "x"}),
         ("calendar_list_events", {"time_min": "2024-01-01", "time_max": "2024-01-02"}),
