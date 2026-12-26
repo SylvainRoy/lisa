@@ -1,0 +1,90 @@
+{% set placeholder = "<your mcp_bearer_token>" %}
+<section class="card" id="mcp">
+  <h2>Connect an AI client (MCP)</h2>
+  <dl>
+    <dt>Endpoint</dt><dd><code>{{ mcp_url }}</code></dd>
+    <dt>Transport</dt><dd>Streamable HTTP</dd>
+    <dt>Authentication</dt>
+    <dd>
+      {% if token_set %}
+      <span class="badge ok">token set</span> Header: <code>Authorization: Bearer {{ placeholder }}</code>
+      {% else %}
+      <span class="badge warning">no token</span> Any program on your computer can use the server.
+      {% endif %}
+    </dd>
+  </dl>
+  <p>To set or change the token, generate one with <code>openssl rand -hex 32</code>, keep a copy,
+    save it as <code>mcp_bearer_token</code> in <a href="/config">Configuration</a>, then run
+    <code>./lisa stop</code> and <code>./lisa start</code>.</p>
+
+  <details>
+    <summary>Devin on the web (cloud sessions)</summary>
+    <p>A cloud session runs on a remote machine and cannot reach <code>127.0.0.1</code> on your
+      computer. It needs a public HTTPS tunnel.</p>
+    <p class="message error">A tunnel puts your documents, mail and calendar on the internet,
+      protected only by the token. Set a token first, close the tunnel when you are done, and on a
+      work computer check that your company allows it.</p>
+    {% if not token_set %}<p><strong>No token is set: set one before opening a tunnel.</strong></p>{% endif %}
+    <ol>
+      <li>Install <a href="https://ngrok.com/download" target="_blank" rel="noopener">ngrok</a>, sign
+        in, and run: <pre>ngrok http 8000 --host-header=rewrite</pre>
+        The option is required: Lisa rejects requests made for another host name.</li>
+      <li>In Devin, open
+        <a href="https://app.devin.ai/customize?tab=mcps" target="_blank" rel="noopener">Customize → MCPs</a>,
+        click <strong>+</strong>, then <strong>New MCP</strong>.</li>
+      <li>Fill in:
+        <pre>Server name:     Lisa
+Transport:       HTTP
+Server URL:      https://&lt;your-tunnel-host&gt;/mcp
+Authentication:  Authorization header
+Header key:      Authorization
+Header value:    Bearer {{ placeholder }}</pre></li>
+      <li>Click <strong>Add</strong>, then <strong>Test tools</strong>.</li>
+    </ol>
+  </details>
+
+  <details>
+    <summary>Devin on your computer (Devin Desktop or Devin CLI)</summary>
+    <p>Add this to <code>~/.config/devin/mcp_config.json</code>:</p>
+    <pre>{
+  "mcpServers": {
+    "lisa": {
+      "url": "{{ mcp_url }}",
+      "transport": "http"{% if token_set %},
+      "headers": { "Authorization": "Bearer {{ placeholder }}" }{% endif %}
+    }
+  }
+}</pre>
+  </details>
+
+  <details>
+    <summary>Claude</summary>
+    <p>Claude Code:</p>
+    <pre>claude mcp add --transport http lisa {{ mcp_url }}{% if token_set %} \
+  --header "Authorization: Bearer {{ placeholder }}"{% endif %}</pre>
+    <p>Claude Desktop, in <code>claude_desktop_config.json</code> (needs Node.js):</p>
+    <pre>{
+  "mcpServers": {
+    "lisa": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "{{ mcp_url }}"{% if token_set %},
+               "--header", "Authorization: Bearer {{ placeholder }}"{% endif %}]
+    }
+  }
+}</pre>
+  </details>
+
+  <details>
+    <summary>GitHub Copilot (VS Code)</summary>
+    <p>Add this to <code>.vscode/mcp.json</code>:</p>
+    <pre>{
+  "servers": {
+    "lisa": {
+      "type": "http",
+      "url": "{{ mcp_url }}"{% if token_set %},
+      "headers": { "Authorization": "Bearer {{ placeholder }}" }{% endif %}
+    }
+  }
+}</pre>
+  </details>
+</section>

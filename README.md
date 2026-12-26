@@ -144,6 +144,8 @@ to find what changed. To copy or back up either repository, use git from your co
 
 ## MCP clients
 
+The web UI dashboard (`http://127.0.0.1:8080/#mcp`) shows these steps.
+
 The server is at `http://127.0.0.1:8000/mcp`. It accepts local requests without authentication
 unless `mcp_bearer_token` is set in `[security]`; then every client must send it. Without a token
 set, leave out the header below. Any program on your machine can use an unprotected server, which
@@ -184,7 +186,7 @@ claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
 }
 ```
 
-**Devin CLI** (`~/.config/devin/config.json`)
+**Devin Desktop or Devin CLI** (`~/.config/devin/mcp_config.json`)
 
 ```json
 {
@@ -198,7 +200,13 @@ claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
 }
 ```
 
-Cloud agents, including Devin's web sessions, cannot reach a server on your `127.0.0.1`.
+**Devin on the web.** Cloud sessions cannot reach your `127.0.0.1`; they need a public HTTPS tunnel
+to port 8000, for example `ngrok http 8000 --host-header=rewrite` (Lisa rejects other host names).
+This exposes your documents, mail and calendar to the internet, protected only by the token: set
+`mcp_bearer_token` first, close the tunnel when you are done, and on a work computer check that your
+company allows it. Then in Devin, open [Customize → MCPs](https://app.devin.ai/customize?tab=mcps),
+click **+** then **New MCP**, choose the HTTP transport, set the server URL to
+`https://<your-tunnel-host>/mcp`, and add the header `Authorization: Bearer <token>`.
 
 ## Move to another machine
 

@@ -63,6 +63,18 @@ case "${1:-}" in
         mkdir -p "$LISA_DATA_DIR"/{config,redis,neo4j/data,neo4j/logs,markdown,ontology}
         chmod 700 "$LISA_DATA_DIR/config"
         compose up -d --build
+        cat <<'EOF'
+
+Lisa is starting; the services can take a minute to answer (check with ./lisa status).
+
+  Web UI          http://127.0.0.1:8080
+  MCP server      http://127.0.0.1:8000/mcp   (Streamable HTTP)
+  Neo4j Browser   http://127.0.0.1:7474
+  RedisInsight    http://127.0.0.1:8001
+
+To connect Devin, Claude or Copilot, follow http://127.0.0.1:8080/#mcp
+If mcp_bearer_token is set, clients must send: Authorization: Bearer <your mcp_bearer_token>
+EOF
         ;;
     stop)
         compose down
