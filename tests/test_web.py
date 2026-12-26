@@ -348,3 +348,13 @@ def test_mcp_log_table(web):
     text = web.client.get("/logs").text
     assert "tool_54" in text and "tool_05" in text and "tool_04" not in text
     assert "<details>" in text and "it broke" in text and '<script>"' not in text
+
+
+def test_neo4j_extraction_can_be_disabled(web):
+    assert 'name="ingestion.enable_neo4j"' in web.client.get("/config").text
+    data = form()
+    del data["ingestion.enable_neo4j"]
+
+    web.client.post("/config", data=data, headers=ORIGIN)
+
+    assert load_config().ingestion.enable_neo4j is False

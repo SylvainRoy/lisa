@@ -141,7 +141,12 @@ class Ontology:
         return self._scalar(target, slot, value)
 
     def clean(
-        self, cls: str, properties: dict[str, Any], warnings: list[str], where: str
+        self,
+        cls: str,
+        properties: dict[str, Any],
+        warnings: list[str],
+        where: str,
+        managed: set[str] = MANAGED,
     ) -> dict[str, Any]:
         """Keep the properties valid for `cls`; report the others in `warnings`."""
         slots = self.slots(cls)
@@ -150,10 +155,11 @@ class Ontology:
             if value is None or value == "" or value == []:
                 continue
             slot = slots.get(name)
-            if slot is None or name in MANAGED:
+            if slot is None or name in managed:
                 warnings.append(f"{where}: unknown property {name}")
                 continue
-            values = value if isinstance(value, list) else [value]
+            anything = self._range(slot) == "Any"
+            values = value if isinstance(value, list) and not anything else [value]
             if not slot.multivalued and len(values) > 1:
                 warnings.append(f"{where}.{name}: expected a single value")
                 continue

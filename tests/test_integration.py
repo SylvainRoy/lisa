@@ -5,12 +5,15 @@ import json
 import os
 
 import pytest
+import yaml
+from conftest import git
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
+from test_graph_io import GRAPH
 
 from lisa.common import redis_client
 from lisa.common.neo4j_client import Neo4jClient
-from lisa.ingestion import pipeline
+from lisa.ingestion import graph_io, pipeline
 from lisa.mcp_server.server import create_server
 from lisa.mcp_server.services import Services
 
@@ -21,6 +24,47 @@ PASSWORD = os.environ.get("LISA_TEST_DB_PASSWORD", "")
 pytestmark = pytest.mark.skipif(
     not (REDIS_URL and NEO4J_URI), reason="LISA_TEST_REDIS_URL / LISA_TEST_NEO4J_URI not set"
 )
+
+
+def test_graph_import_export_round_trip(world):
+    world.config.security.db_password = PASSWORD
+    world.services.neo4j = lambda config: Neo4jClient(config, NEO4J_URI)
+    with Neo4jClient(world.config, NEO4J_URI) as neo4j:
+        neo4j.execute("MATCH (n) DETACH DELETE n")
+    (world.markdown / "loan.md").write_text("The bank lends.")
+    git(world.markdown, "add", "-A")
+    git(world.markdown, "commit", "-q", "-m", "loan")
+    head = git(world.markdown, "rev-parse", "HEAD").strip()
+
+    for _ in range(2):  # importing twice duplicates nothing
+        result = graph_io.import_graph(GRAPH, True, world.services)
+        assert result["warnings"] == []
+        assert result["documents_matched_to_markdown"] == 1
+        assert result["marked_commit"] == head
+    exported, warnings = graph_io.export_graph(world.services)
+    assert warnings == []
+    assert yaml.safe_load(exported) == yaml.safe_load(GRAPH)
+
+    # Nothing is left to extract, and imported relationships are permanent.
+    check = pipeline.check(world.services)
+    assert check["graph"] == {"updated": [], "removed": []}
+    with Neo4jClient(world.config, NEO4J_URI) as neo4j:
+        assert neo4j.get_last_commit() == head
+        assert neo4j.execute(
+            "MATCH (:Entity)-[r]->(:Entity) RETURN count(r) AS total, count(r.sources) AS sourced"
+        ).records == [{"total": 4, "sourced": 0}]
+        neo4j.execute("MATCH (n) DETACH DELETE n")
+    graph_io.import_graph(exported, False, world.services)
+    with Neo4jClient(world.config, NEO4J_URI) as neo4j:
+        assert neo4j.get_last_commit() is None
+    assert graph_io.export_graph(world.services) == (exported, [])
+
+    # Extracting the matched document later does not rename it.
+    pipeline.run_ingestion("test", world.services)
+    with Neo4jClient(world.config, NEO4J_URI) as neo4j:
+        assert neo4j.execute("MATCH (d:Document {path: 'loan.md'}) RETURN d.id AS id").records == [
+            {"id": "life:document/loan"}
+        ]
 
 
 def test_ingest_rerun_and_delete(world):

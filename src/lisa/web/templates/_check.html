@@ -25,7 +25,10 @@
     {{ listing("Edited by hand, kept", result.drive.edited) }}
   {% endif %}
   {% for key, title in [("index", "Search index"), ("graph", "Knowledge graph")] %}
-    {% if result[key] %}
+    {% if result[key] and result[key].disabled %}
+      <h3>{{ title }}</h3>
+      <p>Disabled in the configuration.</p>
+    {% elif result[key] %}
       <h3>{{ title }}</h3>
       {{ listing("To update", result[key].updated) }}
       {{ listing("To remove", result[key].removed) }}

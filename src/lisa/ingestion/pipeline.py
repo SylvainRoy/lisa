@@ -86,7 +86,7 @@ def _commit_and_push(run: Run, config: Config, repo: Path) -> None:
 
 
 def _run_steps(run: Run, config: Config, services: Services) -> int:
-    """Return how many of the three steps failed entirely."""
+    """Return how many of the steps failed entirely."""
     failed_steps = 0
     repo, ontology_repo = markdown_dir(), ontology_dir()
 
@@ -95,10 +95,11 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
     if not pulled.ok:
         run.log(f"WARNING ontology not updated: {pulled.message}")
     ontology = None
-    try:
-        ontology = Ontology(ontology_repo / config.ingestion.ontology_file)
-    except Exception as exc:
-        run.error(f"Ontology: {exc}")
+    if config.ingestion.enable_neo4j:
+        try:
+            ontology = Ontology(ontology_repo / config.ingestion.ontology_file)
+        except Exception as exc:
+            run.error(f"Ontology: {exc}")
 
     run.step("markdown")
     try:
@@ -111,7 +112,7 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
         head = git_utils.head_commit(repo)
     except git_utils.GitError as exc:
         run.error(f"Markdown repository: {exc}")
-        return 3
+        return _step_count(config)
     run.report["git_commit"] = head
     if head is None:
         run.log("The markdown repository has no commit: nothing to index")
@@ -129,6 +130,10 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
         failed_steps += 1
         run.error(f"Index step: {exc}")
 
+    if not config.ingestion.enable_neo4j:
+        run.log("Neo4j extraction is disabled ([ingestion] enable_neo4j)")
+        return failed_steps
+
     run.step("graph")
     try:
         if ontology is None:
@@ -144,11 +149,16 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
     return failed_steps
 
 
+def _step_count(config: Config) -> int:
+    """Markdown, index and, unless disabled, graph."""
+    return 3 if config.ingestion.enable_neo4j else 2
+
+
 def execute_run(run: Run, config: Config, services: Services) -> dict[str, Any]:
     status = "failed"
     try:
         failed_steps = _run_steps(run, config, services)
-        if failed_steps < 3:
+        if failed_steps < _step_count(config):
             status = "partial" if run.report["errors"] else "success"
     except BaseException as exc:
         run.error(f"Ingestion aborted: {exc}")
@@ -193,6 +203,9 @@ def check(services: Services | None = None) -> dict[str, Any]:
         )
     except Exception as exc:
         result["errors"].append(f"Redis: {exc}")
+    if not config.ingestion.enable_neo4j:
+        result["graph"] = {"disabled": True}
+        return result
     try:
         with services.neo4j(config) as neo4j:
             step = GraphStep(repo, neo4j, None, None, lambda _: None)

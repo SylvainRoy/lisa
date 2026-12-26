@@ -16,6 +16,8 @@ slots:
   id: {identifier: true, range: EntityId, required: true}
   name: {}
   notes: {}
+  documents: {range: Document, multivalued: true}
+  evidence: {range: EvidenceRef, multivalued: true, inlined_as_list: true}
 
 enums:
   DocumentType: {permissible_values: {letter: {}, other: {}}}
@@ -23,9 +25,25 @@ enums:
   ContractRole: {permissible_values: {lender: {}, borrower: {}}}
 
 classes:
+  PersonalGraph:
+    tree_root: true
+    attributes:
+      owner: {range: Person}
+      persons: {range: Person, multivalued: true, inlined_as_list: true}
+      organizations: {range: Organization, multivalued: true, inlined_as_list: true}
+      contracts: {range: Contract, multivalued: true, inlined_as_list: true}
+      documents_index: {range: Document, multivalued: true, inlined_as_list: true}
+      claims: {range: Claim, multivalued: true, inlined_as_list: true}
+  EvidenceRef:
+    attributes:
+      document: {range: Document, required: true}
+      quote: {}
+      start_offset: {range: integer}
+  Any:
+    class_uri: linkml:Any
   Entity:
     abstract: true
-    slots: [id, name, notes]
+    slots: [id, name, notes, documents, evidence]
   Agent: {abstract: true, is_a: Entity}
   Person:
     is_a: Agent
@@ -54,6 +72,10 @@ classes:
     attributes:
       document_type: {range: DocumentType}
       authority: {range: SourceAuthority}
+      source_id: {}
+      source_url: {}
+      markdown_path: {}
+      copy_of: {range: Document}
   Claim:
     slots: [id]
     attributes:
@@ -63,3 +85,6 @@ classes:
       extraction_method: {}
       extracted_by: {}
       recorded_at: {range: datetime}
+      object_value: {range: Any}
+      supporting_evidence: {range: EvidenceRef, multivalued: true, inlined_as_list: true}
+      contradicting_evidence: {range: EvidenceRef, multivalued: true, inlined_as_list: true}

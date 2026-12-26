@@ -46,6 +46,7 @@ class IngestionConfig:
     chunk_overlap: int = 200
     git_auto_push: bool = True
     ontology_file: str = "personal_life.yaml"
+    enable_neo4j: bool = True
 
 
 @dataclass

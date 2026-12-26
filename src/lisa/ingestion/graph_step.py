@@ -85,7 +85,15 @@ def _relation_properties(value: dict[str, Any]) -> dict[str, Any]:
     return flat
 
 
-def _map_entity(
+def relation_slot(ontology: Ontology, value_class: str) -> str | None:
+    """The required reference making a value object a relationship, if it has one."""
+    for slot in ontology.slots(value_class):
+        if ontology.reference_target(value_class, slot):
+            return slot if ontology.slots(value_class)[slot].required else None
+    return None
+
+
+def map_entity(
     ontology: Ontology, cls: str, entity_id: str, properties: dict[str, Any]
 ) -> tuple[dict[str, Any], dict[str, list[Any]], list[Relation]]:
     """Split validated properties into scalars, accumulating lists and relationships.
@@ -110,20 +118,14 @@ def _map_entity(
             continue
         value_class = ontology.object_class(cls, name)
         if value_class:
-            references = [
-                slot
-                for slot in ontology.slots(value_class)
-                if ontology.reference_target(value_class, slot)
-            ]
-            if references and ontology.slots(value_class)[references[0]].required:
+            reference = relation_slot(ontology, value_class)
+            if reference:
                 for item in values:
-                    target = item.get(references[0])
+                    target = item.get(reference)
                     if target is None:
                         continue
-                    extra = {k: v for k, v in item.items() if k != references[0]}
-                    found = relation(
-                        value_class, references[0], target, _relation_properties(extra)
-                    )
+                    extra = {k: v for k, v in item.items() if k != reference}
+                    found = relation(value_class, reference, target, _relation_properties(extra))
                     found.type = name.upper()
                     relations.append(found)
                 continue
@@ -185,7 +187,7 @@ def parse_delta(
             properties["recorded_at"] = utc_now_iso()
         if missing := ontology.missing_required(cls, properties):
             warnings.append(f"{entity_id}: missing required {', '.join(missing)}")
-        scalars, lists, found = _map_entity(ontology, cls, entity_id, properties)
+        scalars, lists, found = map_entity(ontology, cls, entity_id, properties)
         nodes.append(
             Node(entity_id, ontology.labels(cls), scalars, lists, _evidence(entity, text, sha))
         )
@@ -202,8 +204,44 @@ def parse_delta(
     return document, nodes, relations, warnings
 
 
-def _labels(labels: list[str]) -> str:
+def labels_clause(labels: list[str]) -> str:
     return "".join(f":`{label}`" for label in labels)
+
+
+def merge_node(node: Node) -> tuple[str, dict[str, Any]]:
+    """MERGE `n` by id and accumulate its lists; append to the clause as needed."""
+    sets = ["n += $props"]
+    if labels := labels_clause(node.labels):
+        sets.append(f"n{labels}")
+    parameters: dict[str, Any] = {"id": node.id, "props": node.properties}
+    for index, (name, values) in enumerate(node.lists.items()):
+        sets.append(
+            f"n.`{name}` = [x IN coalesce(n.`{name}`, []) WHERE NOT x IN $list{index}] "
+            f"+ $list{index}"
+        )
+        parameters[f"list{index}"] = values
+    return f"SET {', '.join(sets)} ", parameters
+
+
+def merge_relation(
+    relation: Relation, source_label: str = "Entity", target_label: str = "Entity"
+) -> tuple[str, dict[str, Any]]:
+    """MERGE the relationship `r`; append what to set on it."""
+    labels = labels_clause(relation.target_labels)
+    add_labels = f"SET b{labels} " if labels else ""
+    # A role distinguishes two relationships between the same pair.
+    role = " {role: $role}" if "role" in relation.properties else ""
+    cypher = (
+        f"MERGE (a:{source_label} {{id: $source}}) MERGE (b:{target_label} {{id: $target}}) "
+        f"{add_labels}"
+        f"MERGE (a)-[r:`{relation.type}`{role}]->(b) "
+    )
+    return cypher, {
+        "source": relation.source,
+        "target": relation.target,
+        "props": relation.properties,
+        "role": relation.properties.get("role"),
+    }
 
 
 def build_statements(
@@ -216,51 +254,31 @@ def build_statements(
     statements = [(cypher, {"path": path}) for cypher in DETACH_STATEMENTS]
     statements.append(
         (
-            "MERGE (d:Document {path: $path}) SET d += $props, d.last_ingested = datetime()",
+            # An imported document keeps the id it is referred to by.
+            "MERGE (d:Document {path: $path}) WITH d, d.id AS id "
+            "SET d += $props, d.id = coalesce(id, d.id), d.last_ingested = datetime()",
             {"path": path, "props": document},
         )
     )
     for node in nodes:
-        sets = ["n += $props"]
-        if labels := _labels(node.labels):
-            sets.append(f"n{labels}")
-        parameters: dict[str, Any] = {"id": node.id, "path": path, "props": node.properties}
-        for index, (name, values) in enumerate(node.lists.items()):
-            sets.append(
-                f"n.`{name}` = [x IN coalesce(n.`{name}`, []) WHERE NOT x IN $list{index}] "
-                f"+ $list{index}"
-            )
-            parameters[f"list{index}"] = values
-        parameters["evidence"] = node.evidence
+        sets, parameters = merge_node(node)
         statements.append(
             (
-                f"MERGE (n:Entity {{id: $id}}) SET {', '.join(sets)} "
+                f"MERGE (n:Entity {{id: $id}}) {sets}"
                 "WITH n MATCH (d:Document {path: $path}) "
                 "MERGE (n)-[r:SUPPORTED_BY]->(d) SET r = $evidence",
-                parameters,
+                {**parameters, "path": path, "evidence": node.evidence},
             )
         )
     for relation in relations:
-        labels = _labels(relation.target_labels)
-        add_labels = f"SET b{labels} " if labels else ""
-        # A role distinguishes two relationships between the same pair.
-        role = " {role: $role}" if "role" in relation.properties else ""
+        cypher, parameters = merge_relation(relation)
         statements.append(
             (
-                "MERGE (a:Entity {id: $source}) MERGE (b:Entity {id: $target}) "
-                f"{add_labels}"
-                f"MERGE (a)-[r:`{relation.type}`{role}]->(b) "
                 # Without `sources`, a relationship was written by someone else and stays.
-                "ON CREATE SET r.sources = [] "
+                cypher + "ON CREATE SET r.sources = [] "
                 "SET r += $props, r.sources = CASE WHEN r.sources IS NULL THEN null "
                 "ELSE [s IN r.sources WHERE s <> $path] + $path END",
-                {
-                    "source": relation.source,
-                    "target": relation.target,
-                    "props": relation.properties,
-                    "role": relation.properties.get("role"),
-                    "path": path,
-                },
+                {**parameters, "path": path},
             )
         )
     return statements

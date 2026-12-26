@@ -11,6 +11,11 @@ Usage: ./lisa <command>
                    (--all also removes markdown/ and ontology/)
   status           show the state of the services
   ingest           trigger an ingestion run
+  import-graph <file.yaml> [--no-mark-head]
+                   load a PersonalGraph YAML into Neo4j; unless --no-mark-head, the
+                   current documents are then considered already extracted
+  export-graph [file.yaml]
+                   write the Neo4j graph as PersonalGraph YAML (default: stdout)
   logs [service]   follow the logs (redis, neo4j, ingestion, mcp, web)
 
 LISA_DATA_DIR selects the data directory (default: ./lisa-data next to this script).
@@ -36,12 +41,21 @@ resolve_path() {
 }
 
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+start_dir="$PWD"
 export LISA_DATA_DIR
 LISA_DATA_DIR="$(resolve_path "${LISA_DATA_DIR:-$repo_dir/lisa-data}")"
 cd "$repo_dir"
 
 compose() {
     podman-compose "$@"
+}
+
+# A path given on the command line, relative to where ./lisa was called from.
+user_path() {
+    case "$1" in
+        /*) printf '%s\n' "$1" ;;
+        *) printf '%s\n' "$start_dir/$1" ;;
+    esac
 }
 
 case "${1:-}" in
@@ -67,6 +81,25 @@ case "${1:-}" in
     ingest)
         compose exec -T ingestion python -c \
             'import urllib.request as r; print(r.urlopen(r.Request("http://127.0.0.1:8081/run", method="POST")).read().decode())'
+        ;;
+    import-graph)
+        if [ $# -lt 2 ] || [ $# -gt 3 ] || { [ $# -eq 3 ] && [ "$3" != "--no-mark-head" ]; }; then
+            usage >&2
+            exit 2
+        fi
+        file="$(user_path "$2")"
+        [ -f "$file" ] || { echo "No such file: $2" >&2; exit 1; }
+        compose exec -T ingestion python -m lisa.ingestion import-graph ${3:+"$3"} < "$file"
+        ;;
+    export-graph)
+        if [ $# -eq 1 ]; then
+            compose exec -T ingestion python -m lisa.ingestion export-graph
+        else
+            file="$(user_path "$2")"
+            compose exec -T ingestion python -m lisa.ingestion export-graph > "$file.tmp" ||
+                { rm -f "$file.tmp"; exit 1; }
+            mv "$file.tmp" "$file"
+        fi
         ;;
     logs)
         shift

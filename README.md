@@ -102,6 +102,8 @@ analysed with Gemini, which takes time and is billed.
 ./lisa status
 ./lisa ingest           # start an ingestion run
 ./lisa logs [service]   # redis, neo4j, ingestion, mcp, web
+./lisa import-graph graph.yaml [--no-mark-head]
+./lisa export-graph [graph.yaml]
 ```
 
 The same with `podman-compose`, from the repository, with `LISA_DATA_DIR` set:
@@ -113,6 +115,26 @@ podman-compose logs -f ingestion
 podman-compose restart mcp       # needed after changing mcp_bearer_token
 podman-compose exec ingestion python -m lisa.ingestion run
 ```
+
+## Import and export the knowledge graph
+
+`import-graph` loads a `PersonalGraph` YAML file (the format of `personal_life.yaml`) into
+Neo4j. It can be run again: entities are merged by `id`, and nothing is removed from the graph.
+Read the warnings: what does not fit the ontology is left out.
+
+It also records the current Markdown commit as already extracted, so later runs only analyse
+documents that change after it. With `--no-mark-head`, the next run analyses them as if nothing
+had been imported. A document is linked to its Markdown file by Drive file ID (`source_url` or
+`source_id`), else by `markdown_path`.
+
+To index for search without any Neo4j extraction, untick `enable_neo4j` on the Configuration
+page (`[ingestion] enable_neo4j = false`). Once it is ticked again, the next run extracts what
+changed since the last extraction.
+
+If a linked document later changes and is extracted again, the extraction replaces its evidence
+links. Entities and relationships imported from the file stay.
+
+`export-graph` writes the graph back in the same format, to the terminal or to a file.
 
 ## Git push
 
