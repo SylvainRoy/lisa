@@ -1,6 +1,14 @@
 {% set placeholder = "<your mcp_bearer_token>" %}
 <section class="card" id="mcp">
-  <h2>Connect an AI client (MCP)</h2>
+  <h2>Connect an AI client</h2>
+  <p><strong>Recommended: use the Lisa plugin</strong> in <code>plugin/lisa/</code> to connect
+    Devin Desktop, Claude Code, Claude Cowork, or Google Antigravity. It bundles the Lisa skill
+    and MCP connection settings. See
+    <a href="https://github.com/SylvainRoy/lisa/blob/main/plugin/lisa/README.md"><code>plugin/lisa/README.md</code></a>
+    for setup.</p>
+
+  <h3>Manual MCP setup</h3>
+  <p>If you are not using the plugin, connect directly using the settings below.</p>
   <dl>
     <dt>Endpoint</dt><dd><code>{{ mcp_url }}</code></dd>
     <dt>Transport</dt><dd>Streamable HTTP</dd>

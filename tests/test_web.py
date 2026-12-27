@@ -118,6 +118,15 @@ def test_dashboard_explains_how_to_connect_mcp_clients(web):
     text = web.client.get("/").text
 
     assert 'id="mcp"' in text and "http://127.0.0.1:8000/mcp" in text
+    recommended = text.index("Recommended: use the Lisa plugin")
+    manual = text.index("Manual MCP setup")
+    assert text.index('id="mcp"') < recommended < manual
+    guide = text[recommended:manual]
+    for client in ("Devin Desktop", "Claude Code", "Claude Cowork", "Google Antigravity"):
+        assert client in guide
+    assert "<code>plugin/lisa/</code>" in guide
+    assert 'href="https://github.com/SylvainRoy/lisa/blob/main/plugin/lisa/README.md"' in guide
+    assert "http://127.0.0.1:8000/mcp" in text[manual:]
     assert "Bearer &lt;your mcp_bearer_token&gt;" in text
     assert "bearer-secret" not in text
     for client in ("Devin", "Claude", "Copilot"):
