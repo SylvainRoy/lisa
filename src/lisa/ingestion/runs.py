@@ -82,6 +82,10 @@ class Run:
             except redis.RedisError as exc:
                 logger.warning("Could not refresh the ingestion lock: %s", exc)
 
+    def require_lock(self) -> None:
+        if not self.client.eval(REFRESH_SCRIPT, 1, LOCK_KEY, self.id, LOCK_TTL):
+            raise RuntimeError("Ingestion lock was lost")
+
     def _publish(self) -> None:
         payload = json.dumps(self.report)
         try:

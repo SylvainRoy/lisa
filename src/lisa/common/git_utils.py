@@ -78,11 +78,36 @@ def commit_all(repo: Path, message: str) -> str | None:
     _run(repo, "add", "--all")
     if _run(repo, "diff", "--cached", "--quiet", check=False).returncode == 0:
         return None
+    _commit(repo, message)
+    return head_commit(repo)
+
+
+def _commit(repo: Path, message: str, *paths: str) -> None:
     identity: list[str] = []
     for key, value in zip(("user.name", "user.email"), FALLBACK_IDENTITY, strict=True):
         if _run(repo, "config", key, check=False).returncode != 0:
             identity += ["-c", f"{key}={value}"]
-    _run(repo, *identity, "commit", "--quiet", "-m", message)
+    _run(repo, *identity, "commit", "--quiet", "-m", message, *paths)
+
+
+def tracks_document(repo: Path, path: str) -> bool:
+    """Check that HEAD contains a regular file at the literal path."""
+    ensure_repo(repo)
+    entry = _run(repo, "--literal-pathspecs", "ls-tree", "-z", "HEAD", "--", path).stdout
+    return entry.startswith(("100644 blob ", "100755 blob "))
+
+
+def commit_path(repo: Path, path: str, message: str) -> str | None:
+    """Commit only one tracked path, without including other staged changes."""
+    if not tracks_document(repo, path):
+        raise GitError("The document is not tracked in HEAD")
+    literal = f":(literal){path}"
+    changed = _run(repo, "diff", "--quiet", "HEAD", "--", literal, check=False)
+    if changed.returncode == 0:
+        return None
+    if changed.returncode != 1:
+        raise GitError("Could not compare the document to HEAD")
+    _commit(repo, message, "--only", "--", literal)
     return head_commit(repo)
 
 

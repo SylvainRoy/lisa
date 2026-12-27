@@ -14,6 +14,7 @@ from lisa.common.google_auth import load_credentials
 from lisa.common.neo4j_client import Neo4jClient
 from lisa.ingestion import markdown_step
 from lisa.ingestion.changes import pending_work
+from lisa.ingestion.document_update import DocumentUpdate, write_document
 from lisa.ingestion.drive import DriveClient
 from lisa.ingestion.graph_step import GraphStep
 from lisa.ingestion.index_step import STATE_DOCS, STATE_PENDING, index_documents
@@ -90,7 +91,32 @@ def _commit(run: Run, repo: Path) -> str:
     return f"committed {commit[:7]}"
 
 
-def _run_steps(run: Run, config: Config, services: Services) -> int:
+def _apply_update(run: Run, repo: Path, update: DocumentUpdate) -> str:
+    run.log(f"updating {update.doc_path} (Drive sync skipped)")
+    path, original, replacement = update.prepare(repo)
+    run.require_lock()
+    if original == replacement:
+        return "document unchanged; Drive sync skipped"
+    write_document(path, replacement)
+    reason = " ".join((update.reason or "").replace("\0", "").split())[:200]
+    message = f"Correct Markdown: {update.doc_path}"
+    if reason:
+        message += f"\n\n{reason}"
+    try:
+        commit = git_utils.commit_path(repo, update.doc_path, message)
+    except git_utils.GitError:
+        run.require_lock()
+        if path.read_bytes() == replacement:
+            write_document(path, original)
+        raise
+    if commit:
+        run.log(f"Committed {commit}")
+    return f"{'committed ' + commit[:7] if commit else 'nothing to commit'}; Drive sync skipped"
+
+
+def _run_steps(
+    run: Run, config: Config, services: Services, update: DocumentUpdate | None = None
+) -> int:
     """Return how many of the steps failed entirely."""
     failed_steps = 0
     repo, ontology_repo = markdown_dir(), ontology_dir()
@@ -110,22 +136,24 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
 
     run.step("markdown")
     notes, failed_all = [], False
+    if update is None:
+        try:
+            summary, failed_all = _sync_markdown(run, config, services, repo)
+            notes.append(summary)
+        except Exception as exc:
+            failed_steps += 1
+            failed_all = True
+            notes.append("synchronisation with Drive failed")
+            run.error(f"Markdown step: {exc}")
     try:
-        summary, failed_all = _sync_markdown(run, config, services, repo)
-        notes.append(summary)
-    except Exception as exc:
-        failed_steps += 1
-        failed_all = True
-        notes.append("synchronisation with Drive failed")
-        run.error(f"Markdown step: {exc}")
-    try:
-        notes.append(_commit(run, repo))
+        notes.append(_commit(run, repo) if update is None else _apply_update(run, repo, update))
         head = git_utils.head_commit(repo)
-    except git_utils.GitError as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
+        reason = "document update failed" if update else "the markdown repository is unusable"
         run.error(f"Markdown repository: {exc}")
-        run.end_step("; ".join([*notes, "the markdown repository is unusable"]), failed=True)
+        run.end_step("; ".join([*notes, reason]), failed=True)
         for name in ("redis", "neo4j"):
-            run.skip(name, "the markdown repository is unusable")
+            run.skip(name, reason)
         return _step_count(config)
     run.end_step("; ".join(notes), failed=failed_all)
     run.report["git_commit"] = head
@@ -139,6 +167,8 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
     gemini = services.gemini(config)
     run.step("redis")
     try:
+        if update:
+            run.require_lock()
         client = services.redis(config)
         counts, failed = index_documents(repo, head, client, gemini, config, run.log)
         run.count(**counts, index_failed=len(failed))
@@ -160,6 +190,8 @@ def _run_steps(run: Run, config: Config, services: Services) -> int:
 
     run.step("neo4j")
     try:
+        if update:
+            run.require_lock()
         if ontology is None:
             raise RuntimeError("skipped, the ontology could not be loaded")
         with services.neo4j(config) as neo4j:
@@ -185,10 +217,12 @@ def _step_count(config: Config) -> int:
     return 3 if config.ingestion.enable_neo4j else 2
 
 
-def execute_run(run: Run, config: Config, services: Services) -> dict[str, Any]:
+def execute_run(
+    run: Run, config: Config, services: Services, *, update: DocumentUpdate | None = None
+) -> dict[str, Any]:
     status = "failed"
     try:
-        failed_steps = _run_steps(run, config, services)
+        failed_steps = _run_steps(run, config, services, update)
         if failed_steps < _step_count(config):
             status = "partial" if run.report["errors"] else "success"
     except BaseException as exc:

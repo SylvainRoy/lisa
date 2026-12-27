@@ -46,10 +46,14 @@ class ExecutionLog(Middleware):
             logger.warning("Could not log the tool execution: %s", exc)
 
     async def on_call_tool(self, context: MiddlewareContext, call_next: Any) -> Any:
+        name = context.message.name
+        arguments = context.message.arguments
+        if name == "update_document":
+            arguments = {"doc_path": (arguments or {}).get("doc_path")}
         entry = {
             "timestamp": utc_now_iso(),
-            "tool": context.message.name,
-            "args_summary": summarize(context.message.arguments),
+            "tool": name,
+            "args_summary": summarize(arguments),
             "duration_ms": 0,
             "status": "error",
             "error": None,
@@ -93,6 +97,7 @@ def create_server(services: Services | None = None) -> FastMCP:
         auth=BearerToken(token) if token else None,
         middleware=[ExecutionLog(services)],
     )
-    for module in (knowledge, workspace, ingestion):
+    knowledge.register(mcp, services, token)
+    for module in (workspace, ingestion):
         module.register(mcp, services)
     return mcp

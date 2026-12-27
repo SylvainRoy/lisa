@@ -1,11 +1,14 @@
 import asyncio
 import base64
 import email
+import hashlib
 import io
 import json
+import time
 from types import SimpleNamespace
 
 import pytest
+from conftest import git
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from google.auth.exceptions import RefreshError
@@ -16,7 +19,7 @@ from lisa.common import redis_client
 from lisa.common.config import Config
 from lisa.common.gemini import Gemini
 from lisa.common.google_auth import GoogleLoginRequired
-from lisa.ingestion import worker
+from lisa.ingestion import pipeline, runs, worker
 from lisa.mcp_server.__main__ import create_app
 from lisa.mcp_server.server import create_server
 from lisa.mcp_server.services import Services
@@ -26,6 +29,7 @@ TOOLS = {
     "search_vector",
     "search_fulltext",
     "read_document",
+    "update_document",
     "query_graph",
     "get_ontology",
     "gmail_search",
@@ -106,8 +110,12 @@ def test_every_tool_is_listed(services):
 
 def test_read_document(world, services):
     (world.markdown / "dir").mkdir()
-    (world.markdown / "dir" / "a.md").write_text("# A")
-    assert call(services, "read_document", doc_path="dir/a.md") == "# A"
+    data = b"# A\r\n\xff"
+    (world.markdown / "dir" / "a.md").write_bytes(data)
+    assert call(services, "read_document", doc_path="dir/a.md") == {
+        "content": "# A\r\n\ufffd",
+        "sha256": hashlib.sha256(data).hexdigest(),
+    }
 
 
 @pytest.mark.parametrize(
@@ -121,6 +129,144 @@ def test_read_document_stays_inside_the_repository(world, services, path):
     (world.markdown / "x.txt").write_text("x")
     with pytest.raises(ToolError, match="document"):
         call(services, "read_document", doc_path=path)
+
+
+@pytest.fixture
+def editable_document(world, services):
+    world.config.security.mcp_bearer_token = "test-token"
+    world.drive.add("a", "a.pdf", "alpha")
+    assert pipeline.run_ingestion("test", world.services)["status"] == "success"
+    return call(services, "read_document", doc_path="a.md")
+
+
+@pytest.mark.parametrize(
+    ("edit", "message"),
+    [
+        ({"old_text": "alpha", "new_text": "corrected"}, "corrected"),
+        ({"content": "# Corrected\n\nreplacement"}, "replacement"),
+        ({"content": ""}, ""),
+    ],
+)
+def test_update_document(world, services, editable_document, edit, message):
+    manifest = world.markdown / ".pdftomd-manifest.json"
+    generated = manifest.read_bytes()
+    (world.markdown / "other.md").write_text("unrelated")
+    git(world.markdown, "add", "--", "other.md")
+    world.drive.add("b", "b.pdf", "not synced")
+
+    result = call(
+        services, "update_document", doc_path="a.md",
+        expected_sha=editable_document["sha256"], reason="Fix OCR", **edit,
+    )
+    assert result["status"] == "accepted" and result["doc_path"] == "a.md"
+    for _ in range(100):
+        state = call(services, "ingestion_status")
+        if state["state"] == "idle":
+            break
+        time.sleep(0.01)
+    report = call(services, "ingestion_logs", limit=1)[0]
+    assert report["run_id"] == result["run_id"]
+    assert report["status"] == "success", report["errors"]
+    assert report["counts"]["indexed"] == report["counts"]["extracted"] == 1
+    assert "Drive sync skipped" in report["steps"][1]["summary"]
+    assert not (world.markdown / "b.md").exists()
+    assert manifest.read_bytes() == generated
+    assert git(world.markdown, "show", "--format=", "--name-only", "HEAD").strip() == "a.md"
+    assert git(world.markdown, "diff", "--cached", "--name-only").strip() == "other.md"
+    expected = edit.get("content", editable_document["content"].replace("alpha", "corrected"))
+    updated = call(services, "read_document", doc_path="a.md")
+    assert updated["content"] == expected
+    assert world.neo4j.documents["a.md"] == updated["sha256"]
+    keys = world.redis.keys("lisa:chunk:*")
+    if message:
+        assert any(message in world.redis.hget(key, "snippet") for key in keys)
+    else:
+        assert not keys
+    assert next(
+        item["args_summary"] for item in logs(world) if item["tool"] == "update_document"
+    ) == 'doc_path="a.md"'
+
+
+@pytest.mark.parametrize(
+    ("edit", "error"),
+    [
+        ({"expected_sha": "0" * 64, "content": "new"}, "Stale expected_sha"),
+        ({"expected_sha": "bad", "content": "new"}, "hexadecimal"),
+        ({"old_text": "absent", "new_text": "new"}, "was not found"),
+        ({"old_text": "a", "new_text": "new"}, "ambiguous"),
+        ({"old_text": "", "new_text": "new"}, "non-empty"),
+        ({"content": "new", "old_text": "alpha", "new_text": "new"}, "not both"),
+        ({"content": "new", "doc_path": "dir/../a.md"}, "Invalid Markdown"),
+        ({"content": "new", "doc_path": "/a.md"}, "Invalid Markdown"),
+        ({"content": "new", "doc_path": ".hidden.md"}, "Invalid Markdown"),
+        ({"content": "new", "doc_path": "a.txt"}, "Invalid Markdown"),
+        ({"content": "new", "doc_path": "missing.md"}, "No such"),
+        ({"content": "new", "doc_path": "alias.md"}, "symlinks"),
+        ({"content": "new", "doc_path": "untracked.md"}, "not tracked"),
+    ],
+)
+def test_update_document_rejects_invalid_request(world, services, editable_document, edit, error):
+    (world.markdown / "alias.md").symlink_to("a.md")
+    (world.markdown / "untracked.md").write_text("not tracked")
+    params = {"doc_path": "a.md", "expected_sha": editable_document["sha256"], **edit}
+    services.http.request = lambda *a, **kw: pytest.fail("invalid update reached the worker")
+    with pytest.raises(ToolError, match=error):
+        call(services, "update_document", **params)
+
+
+def test_update_document_requires_authentication(services):
+    with pytest.raises(ToolError, match="bearer token"):
+        call(services, "update_document", doc_path="a.md", expected_sha="0" * 64, content="new")
+
+
+def test_update_document_rejects_busy_worker(world, services, editable_document):
+    holder = runs.Run(world.redis, "other")
+    try:
+        with pytest.raises(ToolError, match="already in progress"):
+            call(
+                services, "update_document", doc_path="a.md",
+                expected_sha=editable_document["sha256"], content="new",
+            )
+    finally:
+        holder.finish("success")
+
+
+def test_worker_rechecks_sha_before_editing(world, services, editable_document):
+    path = world.markdown / "a.md"
+    request = services.http.request
+    head = git(world.markdown, "rev-parse", "HEAD")
+
+    def change_before_worker(method, url, timeout, **kwargs):
+        if url == "/update-document":
+            path.write_text("external edit")
+        return request(method, url, timeout, **kwargs)
+
+    services.http.request = change_before_worker
+    result = call(
+        services, "update_document", doc_path="a.md",
+        expected_sha=editable_document["sha256"], content="stale replacement",
+    )
+    for _ in range(100):
+        state = call(services, "ingestion_status")
+        if state["state"] == "idle":
+            break
+        time.sleep(0.01)
+    report = call(services, "ingestion_logs", limit=1)[0]
+    assert report["run_id"] == result["run_id"]
+    assert report["status"] == "failed"
+    assert any("Stale expected_sha" in error for error in report["errors"])
+    assert all(step["status"] == "skipped" for step in report["steps"][2:])
+    assert path.read_text() == "external edit"
+    assert git(world.markdown, "rev-parse", "HEAD") == head
+
+
+def test_worker_rejects_unauthenticated_update(world, editable_document):
+    client = TestClient(worker.create_app(world.services))
+    response = client.post("/update-document", json={
+        "doc_path": "a.md", "expected_sha": editable_document["sha256"], "content": "new",
+    })
+    assert response.status_code == 401
+    assert client.get("/status").json()["state"] == "idle"
 
 
 def test_query_graph_returns_counters_and_serialisable_records(world, services):

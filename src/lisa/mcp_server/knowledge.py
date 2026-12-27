@@ -1,5 +1,6 @@
 """Retrieval tools over the markdown repository, the Redis index and the graph."""
 
+import hashlib
 import re
 from array import array
 from pathlib import Path
@@ -11,9 +12,11 @@ from pydantic import Field
 from redis.commands.search.query import Query
 from redis.exceptions import ResponseError
 
-from lisa.common import redis_client
+from lisa.common import git_utils, redis_client
 from lisa.common.config import markdown_dir, ontology_dir
+from lisa.ingestion.document_update import DocumentUpdate
 from lisa.ingestion.ontology import Ontology
+from lisa.mcp_server.ingestion import call_worker
 from lisa.mcp_server.services import Services
 
 TopK = Annotated[int, Field(ge=1, le=100)]
@@ -80,7 +83,7 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-def register(mcp: FastMCP, services: Services) -> None:
+def register(mcp: FastMCP, services: Services, token: str) -> None:
     @mcp.tool
     def search_vector(query: str, top_k: TopK = 10) -> list[dict[str, Any]]:
         """Semantic search over the documents. Returns ranked chunks (higher score is closer)."""
@@ -115,9 +118,43 @@ def register(mcp: FastMCP, services: Services) -> None:
         return [_chunk(d, float(d.score)) for d in _execute_search(services, search)]
 
     @mcp.tool
-    def read_document(doc_path: str) -> str:
-        """Full Markdown of a document, by the `doc_path` returned by the searches."""
-        return document_path(doc_path).read_text(encoding="utf-8", errors="replace")
+    def read_document(doc_path: str) -> dict[str, str]:
+        """Full Markdown and its SHA-256, by the `doc_path` returned by the searches."""
+        data = document_path(doc_path).read_bytes()
+        return {
+            "content": data.decode("utf-8", errors="replace"),
+            "sha256": hashlib.sha256(data).hexdigest(),
+        }
+
+    @mcp.tool
+    def update_document(
+        doc_path: str,
+        expected_sha: str,
+        content: str | None = None,
+        old_text: str | None = None,
+        new_text: str | None = None,
+        reason: str | None = None,
+    ) -> dict[str, Any]:
+        """Correct existing Markdown. Use read_document's sha256 and follow ingestion_status."""
+        if not token:
+            raise ToolError("Document updates require a configured MCP bearer token")
+        update = DocumentUpdate(
+            doc_path=doc_path,
+            expected_sha=expected_sha,
+            content=content,
+            old_text=old_text,
+            new_text=new_text,
+            reason=reason,
+        )
+        try:
+            update.prepare(markdown_dir())
+        except (ValueError, git_utils.GitError, OSError) as exc:
+            raise ToolError(str(exc)) from exc
+        return call_worker(
+            services, "POST", "/update-document",
+            headers={"Authorization": f"Bearer {token}"},
+            json=update.model_dump(),
+        )
 
     @mcp.tool
     def query_graph(cypher: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
