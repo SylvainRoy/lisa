@@ -68,12 +68,16 @@ case "${1:-}" in
 Lisa is starting; the services can take a minute to answer (check with ./lisa status).
 
   Web UI          http://127.0.0.1:8080
-  MCP server      http://127.0.0.1:8000/mcp   (Streamable HTTP)
   Neo4j Browser   http://127.0.0.1:7474
   RedisInsight    http://127.0.0.1:8001
 
-To connect Devin, Claude or Copilot, follow http://127.0.0.1:8080/#mcp
-If mcp_bearer_token is set, clients must send: Authorization: Bearer <your mcp_bearer_token>
+Recommended: use the Lisa plugin in plugin/lisa/ to connect Devin Desktop,
+Claude Code, Claude Cowork, or Google Antigravity. It bundles the Lisa skill
+and MCP connection settings. See plugin/lisa/README.md for setup.
+
+For manual setup: connect directly to http://127.0.0.1:8000/mcp (Streamable HTTP).
+See http://127.0.0.1:8080/#mcp. If mcp_bearer_token is set, send:
+  Authorization: Bearer <your mcp_bearer_token>
 EOF
         ;;
     stop)
