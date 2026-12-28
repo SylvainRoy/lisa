@@ -8,7 +8,7 @@ from fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from lisa.common import redis_client
-from lisa.common.google_auth import GoogleLoginRequired
+from lisa.common.google_auth import GoogleLoginRequired, login_url
 from lisa.mcp_server.services import Services
 
 
@@ -28,6 +28,17 @@ def call_worker(
 
 
 def register(mcp: FastMCP, services: Services) -> None:
+    @mcp.tool
+    def get_google_auth_url() -> dict[str, Any]:
+        """Link to connect the Google account in the Web UI, and whether it is connected."""
+        config = services.load_config()
+        status = {"url": login_url(config), "authenticated": True, "detail": "Connected"}
+        try:
+            services.google(config)
+        except Exception as exc:
+            status.update(authenticated=False, detail=str(exc))
+        return status
+
     @mcp.tool
     def ingestion_check_new() -> dict[str, Any]:
         """Dry run: the documents an ingestion would convert, index and extract."""

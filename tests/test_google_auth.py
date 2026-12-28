@@ -40,7 +40,7 @@ def test_missing_invalid_or_insufficient_token(tmp_path):
     for content in ("not json", "[]", "{}"):
         path.write_text(content)
         assert_login_required(path)
-    assert_login_required(write_token(path, scopes=SCOPES[:1]))
+    assert_login_required(write_token(path, scopes=["openid"]))
     assert_login_required(write_token(path, expired=True, refresh_token=None))
 
 
@@ -48,6 +48,18 @@ def test_valid_token_is_returned(tmp_path):
     credentials = load_credentials(Config(), write_token(tmp_path / "t.json"))
 
     assert credentials.token == "access"
+
+
+def test_existing_broader_token_is_refreshed_with_drive_scope_only(tmp_path, monkeypatch):
+    def refresh(self, request):
+        assert self.scopes == SCOPES
+        self.token = "new-access"
+        self.expiry = datetime.now(UTC).replace(tzinfo=None) + timedelta(hours=1)
+
+    monkeypatch.setattr(Credentials, "refresh", refresh)
+    path = write_token(tmp_path / "t.json", expired=True, scopes=[*SCOPES, "openid"])
+    assert load_credentials(Config(), path).token == "new-access"
+    assert json.loads(path.read_text())["scopes"] == SCOPES
 
 
 def test_expired_token_is_refreshed_and_saved(tmp_path, monkeypatch):

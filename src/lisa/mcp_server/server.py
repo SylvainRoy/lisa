@@ -13,7 +13,7 @@ from fastmcp.server.middleware import Middleware, MiddlewareContext
 
 from lisa.common import redis_client
 from lisa.common.logging_utils import utc_now_iso
-from lisa.mcp_server import ingestion, knowledge, workspace
+from lisa.mcp_server import ingestion, knowledge
 from lisa.mcp_server.services import Services
 
 MAX_ARG_CHARS = 200
@@ -91,13 +91,12 @@ def create_server(services: Services | None = None) -> FastMCP:
             "You are Lisa, Sylvain Roy's personal assistant. Always assume that Sylvain Roy "
             "is the person interacting with you.\n\n"
             "Personal knowledge base: documents (search, then read_document), a knowledge graph "
-            "(get_ontology before query_graph), Gmail, Google Contacts and Calendar.\n\n"
+            "(get_ontology before query_graph).\n\n"
             "Always consolidate and save the knowledge you gain in each session with Sylvain."
         ),
         auth=BearerToken(token) if token else None,
         middleware=[ExecutionLog(services)],
     )
     knowledge.register(mcp, services, token)
-    for module in (workspace, ingestion):
-        module.register(mcp, services)
+    ingestion.register(mcp, services)
     return mcp
