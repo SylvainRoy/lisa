@@ -23,8 +23,16 @@ When Sylvain approves a correction to an existing Markdown document, call `read_
 
 Poll `ingestion_status` for the returned run ID and check `ingestion_logs` for the outcome if needed. Lisa commits the correction locally and refreshes Redis and Neo4j without touching Drive. Graph extraction refreshes the document's evidence and sourced relationships, but may leave old values on shared entities if the corrected document no longer mentions them.
 
+## Maintain the second brain
+
+Expect to have read and write access to a `second-brain` folder. If you cannot find it or do not have access, ask Sylvain to share it with you.
+
+- **`index.md`:** Link to and briefly describe the contents of the second brain, including its streams.
+- **`todo.md`:** Record every action item you identify with Sylvain. Review open items and proactively suggest concrete next steps he can take to complete them.
+- **Stream folders:** Create one subfolder per open stream and save its associated documents there. Keep an `index.md` in each subfolder that links to and describes its contents and records the stream's current status.
+
 ## Consolidate and save what you learn
 
 In every session, identify durable new facts, decisions, preferences, or corrections worth keeping. Before wrapping up, save them to Lisa's knowledge graph with `query_graph` after checking `get_ontology` and the existing records. Update the existing entity when possible; use `MERGE` with the ontology's stable IDs for new entities. Record document provenance with `SUPPORTED_BY` when available, and do not present guesses as verified facts. Do not store credentials or copy entire messages into the graph.
 
-Use the graph for persistence: Lisa's document tools are read-only. If nothing durable was learned, do not create a record. If the graph is unavailable or the ontology cannot represent what you learned, tell Sylvain what you could not save.
+Use the graph for durable knowledge and the second brain for stream documents and actions. If nothing durable was learned, do not create a record. If the graph is unavailable or the ontology cannot represent what you learned, tell Sylvain what you could not save.
