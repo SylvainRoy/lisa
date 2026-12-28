@@ -6,12 +6,14 @@ This directory bundles the Lisa skill and client connection settings. It does no
 
 Run the commands below from the repository root.
 
-| Client | Install |
-| --- | --- |
-| Devin Desktop (Devin Local) | Run `devin plugins install --local ./plugin/lisa`, then open a new local session. |
-| Claude Code | Run `claude --plugin-dir ./plugin/lisa`. This loads the plugin for that session. |
-| Claude Cowork | ZIP the contents of `plugin/lisa/`, including the hidden Claude manifest and `.mcp.json` at their existing relative paths. Upload the bundle from **Customize → Plugins**. Check that Cowork can use the local MCP through Claude Desktop; the cloud connector cannot reach your loopback address. |
-| Google Antigravity | Install `plugin/lisa/` as a local folder via `agy plugin install ./plugin/lisa`, or copy it into `~/.gemini/config/plugins/lisa/` and enable it. Enter the token when prompted. |
+- **Devin Desktop (Devin Local):** Run `devin plugins install --local ./plugin/lisa`, then open a new local session.
+- **Claude Code:** Run `claude --plugin-dir ./plugin/lisa` to load the plugin for that session.
+- **Claude Cowork:** ZIP the contents of `plugin/lisa/`, including the hidden Claude manifest and
+  `.mcp.json` at their existing relative paths. Upload the bundle from **Customize → Plugins**.
+  Check that Cowork can use the local MCP through Claude Desktop; the cloud connector cannot reach
+  your loopback address.
+- **Google Antigravity:** Run `agy plugin install ./plugin/lisa`, or copy the folder into
+  `~/.gemini/config/plugins/lisa/` and enable it. Enter the token when prompted.
 
 Where the client uses environment variables, set `LISA_MCP_TOKEN` to Lisa's bearer token in the environment of the process that actually connects. GUI apps may not inherit variables from your terminal; use their local credential setup when available. Never put a populated token in these files or in an upload archive.
 
