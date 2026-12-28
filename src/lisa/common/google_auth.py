@@ -11,7 +11,13 @@ from lisa.common.config import Config, config_dir, write_private
 
 TOKEN_FILE = "google_token.json"
 
-SCOPES = ["https://www.googleapis.com/auth/drive.readonly"]
+SCOPES = [
+    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/gmail.readonly",
+    "https://www.googleapis.com/auth/gmail.compose",
+    "https://www.googleapis.com/auth/calendar",
+    "https://www.googleapis.com/auth/contacts.readonly",
+]
 
 
 class GoogleLoginRequired(RuntimeError):
@@ -41,7 +47,7 @@ def load_credentials(config: Config, path: Path | None = None) -> Credentials:
     try:
         info = json.loads(path.read_text(encoding="utf-8"))
         granted = info.get("scopes") or []
-        credentials = Credentials.from_authorized_user_info(info, scopes=SCOPES)
+        credentials = Credentials.from_authorized_user_info(info)
     except (ValueError, AttributeError) as exc:
         raise GoogleLoginRequired("The Google token file is invalid.", url) from exc
     if not set(SCOPES) <= set(granted):

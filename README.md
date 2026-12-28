@@ -1,18 +1,18 @@
 # lisa
 
-Standalone local personal knowledge system with MCP, Redis, Neo4j, and Google Drive.
+Standalone local personal knowledge system with MCP, Redis, Neo4j, and Google Workspace.
 
 Lisa mirrors a Google Drive folder into a Markdown git repository, indexes it for full-text and
-semantic search, extracts a knowledge graph from it, and exposes these tools to AI agents
-over MCP. Lisa runs on your machine, reads documents from Google Drive, and sends document
-content and queries to Gemini.
+semantic search, extracts a knowledge graph from it, and exposes all of this, with Gmail, Calendar
+and Contacts, to AI agents over MCP. It runs on your machine; document content and queries are
+sent to Google (Drive, Workspace, Gemini).
 
 ## Architecture
 
 ```
 Google Drive ──► ingestion ──► markdown git repo ──► Redis (full-text + vectors)
                      │                          └──► Neo4j (graph, personal_life.yaml ontology)
-AI agents ──MCP──► mcp ──► Redis, Neo4j, documents, ingestion
+AI agents ──MCP──► mcp ──► Redis, Neo4j, documents, Gmail, Calendar, Contacts, ingestion
 Browser ─────────► web ──► configuration, Google login, ingestion, MCP logs
 ```
 
@@ -62,7 +62,7 @@ it was first started with, so changing it in the file alone breaks the connectio
 ## Google setup
 
 1. In the [Google Cloud console](https://console.cloud.google.com/), create a project.
-2. Enable the **Google Drive API**.
+2. Enable the **Google Drive**, **Gmail**, **Google Calendar** and **People** APIs.
 3. Configure the OAuth consent screen and add yourself as a test user. While the app is in
    "Testing", Google expires the login after 7 days; publish it to avoid that.
 4. Create an OAuth client ID of type **Web application** with this authorized redirect URI:
@@ -70,9 +70,8 @@ it was first started with, so changing it in the file alone breaks the connectio
 5. Create a **Gemini API key** in [Google AI Studio](https://aistudio.google.com/apikey).
 6. Enter `oauth_client_id`, `oauth_client_secret` and `gemini_api_key` in the configuration page.
 
-Lisa requests read-only access to Google Drive. If you previously connected Lisa, you can
-revoke its existing access in your Google Account settings and reconnect to issue a new
-Drive-only grant.
+Lisa asks for read access to Drive and Contacts, read and draft access to Gmail (it has no tool
+that sends), and read and write access to Calendar.
 
 ## Check before the first ingestion
 
@@ -151,8 +150,8 @@ The web UI dashboard (`http://127.0.0.1:8080/#mcp`) shows these steps.
 
 The server is at `http://127.0.0.1:8000/mcp`. It accepts local requests without authentication
 unless `mcp_bearer_token` is set in `[security]`; then every client must send it. Without a token
-set, leave out the header below. Any program on your machine can use an unprotected server to
-read your documents or modify your graph, so setting a token is recommended.
+set, leave out the header below. Any program on your machine can use an unprotected server, which
+reads your mail and writes to your graph and calendar, so setting a token is recommended.
 
 **Claude Code**
 
@@ -205,7 +204,7 @@ claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
 
 **Devin on the web.** Cloud sessions cannot reach your `127.0.0.1`; they need a public HTTPS tunnel
 to port 8000, for example `ngrok http 8000 --host-header=rewrite` (Lisa rejects other host names).
-This exposes your documents and graph to the internet, protected only by the token: set
+This exposes your documents, mail and calendar to the internet, protected only by the token: set
 `mcp_bearer_token` first, close the tunnel when you are done, and on a work computer check that your
 company allows it. Then in Devin, open [Customize → MCPs](https://app.devin.ai/customize?tab=mcps),
 click **+** then **New MCP**, choose the HTTP transport, set the server URL to

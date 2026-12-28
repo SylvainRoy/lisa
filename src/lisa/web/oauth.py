@@ -98,7 +98,7 @@ class OAuthFlow:
                 token_uri=TOKEN_URI,
                 client_id=config.google.oauth_client_id,
                 client_secret=config.google.oauth_client_secret,
-                scopes=SCOPES,
+                scopes=granted,
                 # google-auth expects a naive UTC time.
                 expiry=datetime.now(UTC).replace(tzinfo=None) + lifetime,
             )

@@ -246,16 +246,13 @@ def test_google_login(web):
     assert query["redirect_uri"] == f"{BASE}/auth/google/callback"
     assert query["access_type"] == "offline" and query["code_challenge_method"] == "S256"
     assert set(query["scope"].split()) == set(SCOPES)
-    assert query["scope"] == "https://www.googleapis.com/auth/drive.readonly"
 
-    web.http.token["scope"] += " openid"
     callback = f"/auth/google/callback?state={query['state']}&code=the-code"
     response = web.client.get(callback, follow_redirects=False)
 
     assert response.status_code == 303
     assert web.http.posts[0]["code"] == "the-code" and web.http.posts[0]["code_verifier"]
     assert load_credentials(Config()).token == "access"
-    assert json.loads(token_path().read_text())["scopes"] == SCOPES
     assert token_path().stat().st_mode & 0o777 == 0o600
     assert "Connected" in web.client.get("/config").text
     assert web.client.get(callback).status_code == 400  # a state works once
@@ -265,7 +262,7 @@ def test_google_login(web):
     ("status", "changes", "message"),
     [
         (400, {"error": "invalid_grant"}, "invalid_grant"),
-        (200, {"scope": "openid"}, "Not granted"),
+        (200, {"scope": SCOPES[0]}, "Not granted"),
         (200, {"refresh_token": None}, "no refresh token"),
     ],
 )
