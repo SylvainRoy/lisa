@@ -66,6 +66,7 @@ user_path() {
 stop_for_archive() {
     local containers container running
     containers="$(compose ps -q)"
+    [ -n "$containers" ] || return 0
     # podman-compose ps -q includes stopped containers.
     for container in $containers; do
         running="$(podman ps --quiet --filter "id=$container")"
@@ -77,8 +78,12 @@ stop_for_archive() {
     compose down
 }
 
-remove_archive_dir() {
-    rm -rf -- "$1" 2>/dev/null || podman unshare rm -rf -- "$1"
+unshare_run() {
+    if podman unshare true 2>/dev/null; then
+        podman unshare "$@"
+    else
+        "$@"
+    fi
 }
 
 finish_archive() {
@@ -91,14 +96,14 @@ finish_archive() {
                 status=1
             fi
         elif [ "$status" -eq 0 ]; then
-            remove_archive_dir "$old_dir" || status=1
+            unshare_run rm -rf -- "$old_dir" || status=1
         else
             echo "The previous data directory is saved at: $old_dir" >&2
             restart_services=false
         fi
     fi
     if [ -n "$tmp_dir" ]; then
-        remove_archive_dir "$tmp_dir" || status=1
+        unshare_run rm -rf -- "$tmp_dir" || status=1
     fi
     if [ -n "$tmp_file" ]; then
         rm -f -- "$tmp_file" || status=1
@@ -155,8 +160,8 @@ archive_state() (
         fi
         tmp_file="$(mktemp "$file.tmp.XXXXXXXX")"
         stop_for_archive
-        podman unshare tar -czf "$tmp_file" -C "$LISA_DATA_DIR" .
-        chmod 600 "$tmp_file"
+        unshare_run tar -czf "$tmp_file" -C "$LISA_DATA_DIR" .
+        unshare_run chmod 600 "$tmp_file"
         [ ! -d "$file" ] || { echo "Archive destination already exists: $file" >&2; exit 1; }
         if [ "$approved" = true ]; then
             mv -f -- "$tmp_file" "$file"
@@ -166,7 +171,7 @@ archive_state() (
         fi
     else
         [ -f "$file" ] || { echo "No such archive: $file" >&2; exit 1; }
-        if ! entries="$(LC_ALL=C tar -tPzf "$file")"; then
+        if ! entries="$(LC_ALL=C unshare_run tar -tPzf "$file")"; then
             echo "Invalid tar.gz archive: $file" >&2
             exit 1
         fi
@@ -179,7 +184,7 @@ archive_state() (
         if [ -e "$LISA_DATA_DIR" ] || [ -L "$LISA_DATA_DIR" ]; then
             [ -d "$LISA_DATA_DIR" ] || { echo "Not a data directory: $LISA_DATA_DIR" >&2; exit 1; }
             if [ "$approved" = false ]; then
-                existing="$(podman unshare ls -Aq "$LISA_DATA_DIR")"
+                existing="$(unshare_run ls -Aq "$LISA_DATA_DIR")"
                 if [ -n "$existing" ]; then
                     printf 'Replace all data in %s? [y/N] ' "$LISA_DATA_DIR" >&2
                     if ! read -r answer || [[ "$answer" != [yY] ]]; then
@@ -192,9 +197,9 @@ archive_state() (
         mkdir -p -- "$(dirname -- "$LISA_DATA_DIR")"
         tmp_dir="$(mktemp -d "$LISA_DATA_DIR.import.XXXXXXXX")"
         stop_for_archive
-        podman unshare tar -xpzf "$file" --numeric-owner -C "$tmp_dir"
+        unshare_run tar -xpzf "$file" --numeric-owner -C "$tmp_dir"
         if [ ! -L "$tmp_dir/config" ] && [ -e "$tmp_dir/config" ]; then
-            podman unshare chmod 700 "$tmp_dir/config"
+            unshare_run chmod 700 "$tmp_dir/config"
         fi
         if [ -d "$LISA_DATA_DIR" ]; then
             old_dir="$tmp_dir.old"

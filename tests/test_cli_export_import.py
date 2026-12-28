@@ -29,6 +29,10 @@ case "$*" in
         if [ "$(cat "$SERVICE_STATE")" = running ]; then echo lisa-container; fi
         ;;
     unshare\ *)
+        if [ "${REMOTE_PODMAN:-}" = yes ]; then
+            echo 'Error: cannot use command "podman unshare" with the remote podman client' >&2
+            exit 125
+        fi
         shift
         if [ "$1" = tar ] && [ "$2" = "${FAIL_TAR:-}" ]; then exit 1; fi
         exec "$@"
@@ -108,6 +112,33 @@ def test_round_trip_replaces_entire_directory(cli):
     assert {name: (data / name).read_text() for name in files} == files
     assert not list((data / "ontology").iterdir())
     assert (data / "config").stat().st_mode & 0o777 == 0o700
+    assert not list(data.parent.glob("lisa-data.import.*"))
+
+
+def test_export_and_import_with_remote_podman(cli, monkeypatch):
+    run, data, archive, _, _ = cli
+    monkeypatch.setenv("REMOTE_PODMAN", "yes")
+    config = data / "config"
+    config.mkdir(parents=True)
+    config.chmod(0o755)
+    saved = config / "state.toml"
+    saved.write_text("saved state")
+
+    result = run("export", archive)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert archive.stat().st_mode & 0o777 == 0o600
+
+    saved.write_text("changed state")
+    previous = data / ".previous"
+    previous.touch()
+    result = run("import", archive, answer="y\n")
+    assert result.returncode == 0, result.stderr
+    assert "Replace all data" in result.stderr
+    assert "podman unshare" not in result.stderr
+    assert saved.read_text() == "saved state"
+    assert config.stat().st_mode & 0o777 == 0o700
+    assert not previous.exists()
     assert not list(data.parent.glob("lisa-data.import.*"))
 
 
@@ -235,7 +266,9 @@ def test_archive_stops_services_and_only_restarts_running_services(cli, command,
     result = run(*args)
     assert result.returncode == 0, result.stderr
     assert "Replace all data" not in result.stderr
-    expected = ["ps -q", "down"]
+    expected = ["ps -q"]
+    if state is not None:
+        expected.append("down")
     if state == "running":
         expected.append("up -d")
         assert services.read_text() == "running\n"
