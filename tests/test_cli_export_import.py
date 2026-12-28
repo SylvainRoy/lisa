@@ -50,7 +50,7 @@ esac
 """,
         "mv": """#!/usr/bin/env bash
 set -eu
-if [ "${FAIL_SWAP:-}" = yes ] && [[ "$3" == *.import.* && "$3" != *.old ]]; then
+if [ "${FAIL_SWAP:-}" = yes ] && [[ "$2" == *.import.* && "$2" != *.old ]]; then
     exit 1
 fi
 exec "$(command -p -v mv)" "$@"
@@ -117,6 +117,29 @@ def test_export_without_data_fails_before_stopping_services(cli):
     assert result.returncode != 0
     assert "No data directory" in result.stderr
     assert not archive.exists()
+    assert not log.exists()
+
+
+def test_export_resolves_parent_relative_to_caller(cli):
+    run, data, archive, _, _ = cli
+    data.mkdir()
+    destination = archive.parent / "other-material"
+    destination.mkdir()
+
+    result = run("export", f"{data.name}/../{destination.name}/{archive.name}")
+    assert result.returncode == 0, result.stderr
+    assert (destination / archive.name).is_file()
+
+
+def test_export_requires_existing_destination_parent(cli):
+    run, data, archive, _, log = cli
+    data.mkdir()
+    destination = archive.parent / "missing" / archive.name
+
+    result = run("export", destination)
+    assert result.returncode != 0
+    assert "No archive destination directory" in result.stderr
+    assert not destination.parent.exists()
     assert not log.exists()
 
 

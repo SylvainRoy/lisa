@@ -84,14 +84,17 @@ remove_archive_dir() {
 finish_archive() {
     local status="$1"
     if [ -n "$old_dir" ] && [ -d "$old_dir" ]; then
-        if [ ! -e "$LISA_DATA_DIR" ]; then
-            if ! mv -T -- "$old_dir" "$LISA_DATA_DIR"; then
+        if [ ! -e "$LISA_DATA_DIR" ] && [ ! -L "$LISA_DATA_DIR" ]; then
+            if ! mv -- "$old_dir" "$LISA_DATA_DIR"; then
                 echo "Could not restore the previous data directory; it is saved at: $old_dir" >&2
                 restart_services=false
                 status=1
             fi
-        else
+        elif [ "$status" -eq 0 ]; then
             remove_archive_dir "$old_dir" || status=1
+        else
+            echo "The previous data directory is saved at: $old_dir" >&2
+            restart_services=false
         fi
     fi
     if [ -n "$tmp_dir" ]; then
@@ -138,7 +141,9 @@ archive_state() (
 
     if [ "$command" = export ]; then
         [ -d "$LISA_DATA_DIR" ] || { echo "No data directory: $LISA_DATA_DIR" >&2; exit 1; }
-        parent="$(realpath -m -- "$(dirname -- "$file")")"
+        parent="$(dirname -- "$file")"
+        [ -d "$parent" ] || { echo "No archive destination directory: $parent" >&2; exit 1; }
+        parent="$(resolve_path "$parent")"
         if [[ "$parent/" == "${LISA_DATA_DIR%/}/"* ]]; then
             echo "The archive must be outside the data directory: $file" >&2
             exit 1
@@ -148,19 +153,20 @@ archive_state() (
             echo "Archive destination already exists: $file" >&2
             exit 1
         fi
-        tmp_file="$(mktemp -- "$file.tmp.XXXXXXXX")"
+        tmp_file="$(mktemp "$file.tmp.XXXXXXXX")"
         stop_for_archive
         podman unshare tar -czf "$tmp_file" -C "$LISA_DATA_DIR" .
         chmod 600 "$tmp_file"
+        [ ! -d "$file" ] || { echo "Archive destination already exists: $file" >&2; exit 1; }
         if [ "$approved" = true ]; then
-            mv -fT -- "$tmp_file" "$file"
+            mv -f -- "$tmp_file" "$file"
         else
-            mv -nT -- "$tmp_file" "$file"
+            mv -n -- "$tmp_file" "$file"
             [ ! -e "$tmp_file" ] || { echo "Archive destination already exists: $file" >&2; exit 1; }
         fi
     else
         [ -f "$file" ] || { echo "No such archive: $file" >&2; exit 1; }
-        if ! entries="$(LC_ALL=C tar -tPzf "$file" --quoting-style=escape)"; then
+        if ! entries="$(LC_ALL=C tar -tPzf "$file")"; then
             echo "Invalid tar.gz archive: $file" >&2
             exit 1
         fi
@@ -173,7 +179,7 @@ archive_state() (
         if [ -e "$LISA_DATA_DIR" ] || [ -L "$LISA_DATA_DIR" ]; then
             [ -d "$LISA_DATA_DIR" ] || { echo "Not a data directory: $LISA_DATA_DIR" >&2; exit 1; }
             if [ "$approved" = false ]; then
-                existing="$(podman unshare find "$LISA_DATA_DIR" -mindepth 1 -maxdepth 1 -printf x -quit)"
+                existing="$(podman unshare ls -Aq "$LISA_DATA_DIR")"
                 if [ -n "$existing" ]; then
                     printf 'Replace all data in %s? [y/N] ' "$LISA_DATA_DIR" >&2
                     if ! read -r answer || [[ "$answer" != [yY] ]]; then
@@ -184,7 +190,7 @@ archive_state() (
             fi
         fi
         mkdir -p -- "$(dirname -- "$LISA_DATA_DIR")"
-        tmp_dir="$(mktemp -d -- "$LISA_DATA_DIR.import.XXXXXXXX")"
+        tmp_dir="$(mktemp -d "$LISA_DATA_DIR.import.XXXXXXXX")"
         stop_for_archive
         podman unshare tar -xpzf "$file" --numeric-owner -C "$tmp_dir"
         if [ ! -L "$tmp_dir/config" ] && [ -e "$tmp_dir/config" ]; then
@@ -192,9 +198,13 @@ archive_state() (
         fi
         if [ -d "$LISA_DATA_DIR" ]; then
             old_dir="$tmp_dir.old"
-            mv -T -- "$LISA_DATA_DIR" "$old_dir"
+            mv -- "$LISA_DATA_DIR" "$old_dir"
         fi
-        mv -T -- "$tmp_dir" "$LISA_DATA_DIR"
+        if [ -e "$LISA_DATA_DIR" ] || [ -L "$LISA_DATA_DIR" ]; then
+            echo "Import destination already exists: $LISA_DATA_DIR" >&2
+            exit 1
+        fi
+        mv -- "$tmp_dir" "$LISA_DATA_DIR"
     fi
 )
 
