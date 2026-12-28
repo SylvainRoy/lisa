@@ -11,6 +11,10 @@ Usage: ./lisa <command>
                    (--all also removes markdown/ and ontology/)
   status           show the state of the services
   ingest           trigger an ingestion run
+  export <file.tar.gz> [--force]
+                   archive the entire data directory; --force allows overwrite
+  import <file.tar.gz> [--yes|-y]
+                   replace the entire data directory; --yes skips confirmation
   import-graph <file.yaml> [--no-mark-head]
                    load a PersonalGraph YAML into Neo4j; unless --no-mark-head, the
                    current documents are then considered already extracted
@@ -19,6 +23,7 @@ Usage: ./lisa <command>
   logs [service]   follow the logs (redis, neo4j, ingestion, mcp, web)
 
 LISA_DATA_DIR selects the data directory (default: ./lisa-data next to this script).
+The export and import options can appear before or after the archive path.
 EOF
 }
 
@@ -57,6 +62,141 @@ user_path() {
         *) printf '%s\n' "$start_dir/$1" ;;
     esac
 }
+
+stop_for_archive() {
+    local containers container running
+    containers="$(compose ps -q)"
+    # podman-compose ps -q includes stopped containers.
+    for container in $containers; do
+        running="$(podman ps --quiet --filter "id=$container")"
+        if [ -n "$running" ]; then
+            restart_services=true
+            break
+        fi
+    done
+    compose down
+}
+
+remove_archive_dir() {
+    rm -rf -- "$1" 2>/dev/null || podman unshare rm -rf -- "$1"
+}
+
+finish_archive() {
+    local status="$1"
+    if [ -n "$old_dir" ] && [ -d "$old_dir" ]; then
+        if [ ! -e "$LISA_DATA_DIR" ]; then
+            if ! mv -T -- "$old_dir" "$LISA_DATA_DIR"; then
+                echo "Could not restore the previous data directory; it is saved at: $old_dir" >&2
+                restart_services=false
+                status=1
+            fi
+        else
+            remove_archive_dir "$old_dir" || status=1
+        fi
+    fi
+    if [ -n "$tmp_dir" ]; then
+        remove_archive_dir "$tmp_dir" || status=1
+    fi
+    if [ -n "$tmp_file" ]; then
+        rm -f -- "$tmp_file" || status=1
+    fi
+    if [ "$restart_services" = true ]; then
+        compose up -d || status=1
+    fi
+    exit "$status"
+}
+
+archive_state() (
+    command="$1"
+    shift
+    file=""
+    approved=false
+    for arg in "$@"; do
+        case "$command:$arg" in
+            export:--force|import:--yes|import:-y)
+                approved=true
+                ;;
+            *:-*|*:)
+                usage >&2
+                exit 2
+                ;;
+            *)
+                [ -z "$file" ] || { usage >&2; exit 2; }
+                file="$(user_path "$arg")"
+                ;;
+        esac
+    done
+    [ -n "$file" ] || { usage >&2; exit 2; }
+
+    tmp_file=""
+    tmp_dir=""
+    old_dir=""
+    restart_services=false
+    trap 'finish_archive "$?"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    if [ "$command" = export ]; then
+        [ -d "$LISA_DATA_DIR" ] || { echo "No data directory: $LISA_DATA_DIR" >&2; exit 1; }
+        parent="$(realpath -m -- "$(dirname -- "$file")")"
+        if [[ "$parent/" == "${LISA_DATA_DIR%/}/"* ]]; then
+            echo "The archive must be outside the data directory: $file" >&2
+            exit 1
+        fi
+        if { [ -e "$file" ] || [ -L "$file" ]; } &&
+            { [ "$approved" = false ] || [ -d "$file" ]; }; then
+            echo "Archive destination already exists: $file" >&2
+            exit 1
+        fi
+        tmp_file="$(mktemp -- "$file.tmp.XXXXXXXX")"
+        stop_for_archive
+        podman unshare tar -czf "$tmp_file" -C "$LISA_DATA_DIR" .
+        chmod 600 "$tmp_file"
+        if [ "$approved" = true ]; then
+            mv -fT -- "$tmp_file" "$file"
+        else
+            mv -nT -- "$tmp_file" "$file"
+            [ ! -e "$tmp_file" ] || { echo "Archive destination already exists: $file" >&2; exit 1; }
+        fi
+    else
+        [ -f "$file" ] || { echo "No such archive: $file" >&2; exit 1; }
+        if ! entries="$(LC_ALL=C tar -tPzf "$file" --quoting-style=escape)"; then
+            echo "Invalid tar.gz archive: $file" >&2
+            exit 1
+        fi
+        while IFS= read -r entry; do
+            if [[ "$entry" == /* || "/$entry/" == */../* ]]; then
+                echo "Unsafe path in archive: $entry" >&2
+                exit 1
+            fi
+        done <<< "$entries"
+        if [ -e "$LISA_DATA_DIR" ] || [ -L "$LISA_DATA_DIR" ]; then
+            [ -d "$LISA_DATA_DIR" ] || { echo "Not a data directory: $LISA_DATA_DIR" >&2; exit 1; }
+            if [ "$approved" = false ]; then
+                existing="$(podman unshare find "$LISA_DATA_DIR" -mindepth 1 -maxdepth 1 -printf x -quit)"
+                if [ -n "$existing" ]; then
+                    printf 'Replace all data in %s? [y/N] ' "$LISA_DATA_DIR" >&2
+                    if ! read -r answer || [[ "$answer" != [yY] ]]; then
+                        echo "Import cancelled." >&2
+                        exit 1
+                    fi
+                fi
+            fi
+        fi
+        mkdir -p -- "$(dirname -- "$LISA_DATA_DIR")"
+        tmp_dir="$(mktemp -d -- "$LISA_DATA_DIR.import.XXXXXXXX")"
+        stop_for_archive
+        podman unshare tar -xpzf "$file" --numeric-owner -C "$tmp_dir"
+        if [ ! -L "$tmp_dir/config" ] && [ -e "$tmp_dir/config" ]; then
+            podman unshare chmod 700 "$tmp_dir/config"
+        fi
+        if [ -d "$LISA_DATA_DIR" ]; then
+            old_dir="$tmp_dir.old"
+            mv -T -- "$LISA_DATA_DIR" "$old_dir"
+        fi
+        mv -T -- "$tmp_dir" "$LISA_DATA_DIR"
+    fi
+)
 
 case "${1:-}" in
     start)
@@ -97,6 +237,9 @@ EOF
     ingest)
         compose exec -T ingestion python -c \
             'import urllib.request as r; print(r.urlopen(r.Request("http://127.0.0.1:8081/run", method="POST")).read().decode())'
+        ;;
+    export|import)
+        archive_state "$@"
         ;;
     import-graph)
         if [ $# -lt 2 ] || [ $# -gt 3 ] || { [ $# -eq 3 ] && [ "$3" != "--no-mark-head" ]; }; then

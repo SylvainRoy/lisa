@@ -102,6 +102,8 @@ analysed with Gemini, which takes time and is billed.
 ./lisa status
 ./lisa ingest           # start an ingestion run
 ./lisa logs [service]   # redis, neo4j, ingestion, mcp, web
+./lisa export backup.tar.gz [--force]
+./lisa import backup.tar.gz [--yes]  # -y also skips confirmation
 ./lisa import-graph graph.yaml [--no-mark-head]
 ./lisa export-graph [graph.yaml]
 ```
@@ -210,21 +212,27 @@ click **+** then **New MCP**, choose the HTTP transport, set the server URL to
 
 ## Move to another machine
 
-Database files belong to container users, so archive them with `podman unshare`:
+Export the entire `LISA_DATA_DIR`, including databases, configuration and hidden files.
+Save the archive outside that directory. Use `--force` only if you want to replace an
+existing archive.
 
 ```bash
-./lisa stop
-podman unshare tar -czf lisa-data.tar.gz -C "$LISA_DATA_DIR" .
+./lisa export lisa-data.tar.gz
 ```
 
-The archive contains your secrets. On the new machine:
+The archive contains your secrets; keep it private. Copy it to the new machine, then run:
 
 ```bash
 git clone https://github.com/SylvainRoy/lisa.git && cd lisa
-export LISA_DATA_DIR="$HOME/lisa-data" && mkdir -p "$LISA_DATA_DIR"
-podman unshare tar -xzf /path/to/lisa-data.tar.gz -C "$LISA_DATA_DIR"
+export LISA_DATA_DIR="$HOME/lisa-data"
+./lisa import /path/to/lisa-data.tar.gz
 ./lisa start
 ```
+
+Import **replaces** the entire data directory; it does not merge files. Lisa asks for
+confirmation if the destination contains data. Use `--yes` to skip the prompt.
+Both commands stop Lisa's services while working and restart them only if they were
+running beforehand.
 
 ## Development
 
