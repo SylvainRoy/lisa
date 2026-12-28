@@ -1,4 +1,5 @@
 import json
+import re
 import time
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
@@ -234,6 +235,21 @@ def test_ontology_status(web):
     assert "first ontology" in text and "loads" in text and "main" in text
     (ontology / "ontology.yaml").unlink()
     assert "unusable" in web.client.get("/config").text
+
+
+def test_configuration_sections_use_consistent_card_headings(web):
+    response = web.client.get("/config")
+    assert response.status_code == 200
+    headings = re.findall(r'<section class="card"[^>]*>\s*<h2[^>]*>([^<]+)</h2>', response.text)
+    assert headings == [
+        "Google account",
+        "Ontology repository",
+        "Security",
+        "Google",
+        "Models",
+        "Ingestion",
+        "URLs",
+    ]
 
 
 def start_login(web):

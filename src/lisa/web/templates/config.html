@@ -39,8 +39,8 @@
 
 <form method="post" action="/config" autocomplete="off">
   {% for section, items in sections %}
-  <fieldset>
-    <legend>[{{ section }}]</legend>
+  <section class="card" aria-labelledby="settings-{{ section }}">
+    <h2 id="settings-{{ section }}">{{ "URLs" if section == "urls" else section|capitalize }}</h2>
     {% for field in items %}
     <div class="field">
       <label for="{{ field.name }}">{{ field.label }}</label>
@@ -61,7 +61,7 @@
       </div>
     </div>
     {% endfor %}
-  </fieldset>
+  </section>
   {% endfor %}
   <button type="submit" class="primary">Save configuration</button>
 </form>
