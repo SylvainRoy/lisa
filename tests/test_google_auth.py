@@ -50,6 +50,17 @@ def test_valid_token_is_returned(tmp_path):
     assert credentials.token == "access"
 
 
+def test_read_only_drive_scope_requires_reconnection(tmp_path):
+    scopes = [
+        "https://www.googleapis.com/auth/drive.readonly"
+        if scope == "https://www.googleapis.com/auth/drive"
+        else scope
+        for scope in SCOPES
+    ]
+    path = write_token(tmp_path / "google_token.json", scopes=scopes)
+    assert_login_required(path)
+
+
 def test_expired_token_is_refreshed_and_saved(tmp_path, monkeypatch):
     def refresh(self, request):
         self.token = "new-access"

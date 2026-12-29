@@ -14,6 +14,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from google.auth.exceptions import RefreshError
 from pydantic import BaseModel, Field
+from requests import Response
 
 from lisa.common.gemini import MIME_TYPES, Gemini, GeminiError
 from lisa.common.google_auth import GoogleLoginRequired, login_url
@@ -53,7 +54,7 @@ class Google:
         self.config = services.load_config()
         self.session = services.google(self.config)
 
-    def request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
+    def response(self, method: str, url: str, **kwargs: Any) -> Response:
         try:
             # The session refreshes the token itself when Google answers 401.
             response = self.session.request(method, url, timeout=60, **kwargs)
@@ -61,13 +62,27 @@ class Google:
             raise GoogleLoginRequired(
                 f"Google refused to refresh the token ({exc}).", login_url(self.config)
             ) from exc
-        if response.status_code == 401 or (
-            response.status_code == 403 and "insufficient" in response.text.lower()
-        ):
-            raise GoogleLoginRequired("Google rejected the credentials.", login_url(self.config))
         if response.status_code >= 300:
-            raise ToolError(f"Google API {response.status_code}: {response.text[:500]}")
-        return response.json()
+            with response:
+                if response.status_code == 401:
+                    raise GoogleLoginRequired(
+                        "Google rejected the credentials.", login_url(self.config)
+                    )
+                text = response.text
+                reason = text.lower()
+                if (
+                    response.status_code == 403
+                    and "insufficient" in reason
+                    and "insufficientfilepermissions" not in reason
+                ):
+                    raise GoogleLoginRequired(
+                        "Google rejected the credentials.", login_url(self.config)
+                    )
+                raise ToolError(f"Google API {response.status_code}: {text[:500]}")
+        return response
+
+    def request(self, method: str, url: str, **kwargs: Any) -> dict[str, Any]:
+        return self.response(method, url, **kwargs).json()
 
 
 def _headers(message: dict[str, Any]) -> dict[str, str]:

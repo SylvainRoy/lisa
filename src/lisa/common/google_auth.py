@@ -12,7 +12,7 @@ from lisa.common.config import Config, config_dir, write_private
 TOKEN_FILE = "google_token.json"
 
 SCOPES = [
-    "https://www.googleapis.com/auth/drive.readonly",
+    "https://www.googleapis.com/auth/drive",
     "https://www.googleapis.com/auth/gmail.readonly",
     "https://www.googleapis.com/auth/gmail.compose",
     "https://www.googleapis.com/auth/calendar",

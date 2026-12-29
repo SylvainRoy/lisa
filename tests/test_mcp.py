@@ -14,13 +14,18 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from google.auth.exceptions import RefreshError
 from openpyxl import Workbook
+from requests import Response
 from starlette.testclient import TestClient
 
 from lisa.common import redis_client
 from lisa.common.config import Config
-from lisa.common.gemini import Gemini
+from lisa.common.gemini import Gemini, GeminiError
 from lisa.common.google_auth import GoogleLoginRequired
 from lisa.ingestion import pipeline, runs, worker
+from lisa.ingestion.drive import API as DRIVE_API
+from lisa.ingestion.drive import MIME_DOC, MIME_FOLDER, MIME_SHEET, MIME_SLIDES
+from lisa.ingestion.export import MIME_XLSX
+from lisa.mcp_server import drive
 from lisa.mcp_server.__main__ import create_app
 from lisa.mcp_server.server import create_server
 from lisa.mcp_server.services import Services
@@ -42,6 +47,13 @@ TOOLS = {
     "calendar_list_events",
     "calendar_create_event",
     "calendar_update_event",
+    "drive_list_files",
+    "drive_get_file",
+    "drive_read_file",
+    "drive_create_folder",
+    "drive_create_file",
+    "drive_update_file",
+    "drive_delete_file",
     "get_google_auth_url",
     "ingestion_check_new",
     "ingestion_trigger",
@@ -57,13 +69,20 @@ def b64(text: str) -> str:
 class FakeGoogle:
     def __init__(self) -> None:
         self.calls: list[tuple[str, str, dict]] = []
-        self.responses: dict[tuple[str, str], dict] = {}
+        self.responses: dict[tuple[str, ...], dict | bytes] = {}
         self.status = 200
 
     def request(self, method, url, timeout=None, **kwargs):
         self.calls.append((method, url, kwargs))
-        body = self.responses.get((method, url.split("/")[-1]), {})
-        return SimpleNamespace(status_code=self.status, text=json.dumps(body), json=lambda: body)
+        key = (method, url.split("/")[-1])
+        params = kwargs.get("params", {})
+        selector = params.get("pageToken") or params.get("alt")
+        body = self.responses.get((*key, selector), self.responses.get(key, {}))
+        response = Response()
+        response.status_code = self.status
+        response._content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        response._content_consumed = True
+        return response
 
 
 @pytest.fixture
@@ -620,6 +639,419 @@ def test_gmail_truncates_attachment_text(services, google):
     assert result["size"] == 200_002
 
 
+def drive_item(mime_type="text/plain", **fields):
+    return {"id": "f1", "name": "Example", "mimeType": mime_type, **fields}
+
+
+@pytest.mark.parametrize(("configured", "root"), [("lisa", "lisa"), ("", "root")])
+def test_drive_list_empty_default_folder(world, services, google, configured, root):
+    world.config.google.drive_root_folder_id = configured
+    assert call(services, "drive_list_files") == []
+    method, url, kwargs = google.calls[0]
+    assert (method, url) == ("GET", DRIVE_API)
+    assert kwargs["params"] == {
+        "q": f"trashed = false and '{root}' in parents",
+        "pageSize": 50,
+        "fields": f"nextPageToken,incompleteSearch,files({drive.FILE_FIELDS})",
+        "supportsAllDrives": "true",
+        "includeItemsFromAllDrives": "true",
+    }
+
+
+def test_drive_search_paginates_and_caps_results(services, google):
+    google.responses = {
+        ("GET", "files"): {"files": [drive_item(MIME_FOLDER)], "nextPageToken": "page2"},
+        ("GET", "files", "page2"): {
+            "files": [drive_item(id="f2", size="12")],
+            "nextPageToken": "page3",
+        },
+    }
+    result = call(services, "drive_list_files", max_results=2, query="name = 'A' or name = 'B'")
+    assert [item["id"] for item in result] == ["f1", "f2"]
+    assert result[0]["is_folder"] is True
+    assert result[1]["size"] == 12
+    first, second = [kwargs["params"] for _, _, kwargs in google.calls]
+    assert first["q"] == "trashed = false and (name = 'A' or name = 'B')"
+    assert first["pageSize"] == 2
+    assert second == {**first, "pageToken": "page2", "pageSize": 1}
+
+
+def test_drive_list_escapes_folder_id_and_rejects_incomplete_search(services, google):
+    google.responses[("GET", "files")] = {"incompleteSearch": True}
+    with pytest.raises(ToolError, match="incomplete search"):
+        call(services, "drive_list_files", folder_id="folder'\\name", query="starred = true")
+    assert google.calls[0][2]["params"]["q"] == (
+        r"trashed = false and 'folder\'\\name' in parents and (starred = true)"
+    )
+
+
+@pytest.mark.parametrize("max_results", [0, 101])
+def test_drive_list_validates_result_limit(services, google, max_results):
+    with pytest.raises(ToolError, match="max_results"):
+        call(services, "drive_list_files", max_results=max_results)
+    assert not google.calls
+
+
+def test_drive_get_file_metadata(services, google):
+    google.responses[("GET", "a%2Fb")] = drive_item(
+        "text/html",
+        id="a/b",
+        parents=["folder"],
+        size="12",
+        modifiedTime="2026-10-28T00:00:00Z",
+        webViewLink="https://drive.google.com/open?id=a%2Fb",
+        trashed=True,
+    )
+    assert call(services, "drive_get_file", file_id="a/b") == {
+        "id": "a/b",
+        "name": "Example",
+        "mime_type": "text/html",
+        "is_folder": False,
+        "parents": ["folder"],
+        "size": 12,
+        "modified_time": "2026-10-28T00:00:00Z",
+        "web_view_link": "https://drive.google.com/open?id=a%2Fb",
+        "trashed": True,
+    }
+    assert google.calls == [("GET", f"{DRIVE_API}/a%2Fb", {"params": drive.METADATA_PARAMS})]
+
+
+@pytest.mark.parametrize(
+    "mime_type", ["text/csv", "text/html", "application/json", "image/svg+xml"]
+)
+def test_drive_reads_utf8_as_text(services, google, mime_type):
+    google.responses[("GET", "f1")] = drive_item(mime_type)
+    google.responses[("GET", "f1", "media")] = "café".encode()
+    result = call(services, "drive_read_file", file_id="f1")
+    assert result["text"] == "café" and result["truncated"] is False
+    assert google.calls[-1] == (
+        "GET",
+        f"{DRIVE_API}/f1",
+        {"params": {"alt": "media", **drive.ALL_DRIVES}, "stream": True},
+    )
+
+
+@pytest.mark.parametrize(("payload", "raw"), [(b"", False), (b"", True), (b"\x00\xff", True)])
+def test_drive_reads_empty_or_raw_files(services, google, payload, raw):
+    google.responses[("GET", "f1")] = drive_item(size=str(len(payload)))
+    google.responses[("GET", "f1", "media")] = payload
+    result = call(services, "drive_read_file", file_id="f1", raw=raw)
+    if raw:
+        assert base64.b64decode(result["content_base64"]) == payload
+    else:
+        assert result["text"] == "" and result["truncated"] is False
+
+
+def test_drive_truncates_text(services, google, monkeypatch):
+    monkeypatch.setattr(drive, "MAX_ATTACHMENT_TEXT", 4)
+    google.responses[("GET", "f1")] = drive_item()
+    google.responses[("GET", "f1", "media")] = b"abcdef"
+    result = call(services, "drive_read_file", file_id="f1")
+    assert result["text"] == "abcd" and result["truncated"] is True
+
+
+@pytest.mark.parametrize("mime_type", [MIME_DOC, MIME_SHEET, MIME_SLIDES])
+def test_drive_exports_native_files(services, google, mime_type):
+    google.responses[("GET", "f1")] = drive_item(mime_type)
+    payload = b"Native text"
+    export_type = "text/plain"
+    if mime_type == MIME_SHEET:
+        workbook = Workbook()
+        workbook.active.append(["Name", "Count"])
+        workbook.active.append(["Example", 42])
+        buffer = io.BytesIO()
+        workbook.save(buffer)
+        payload = buffer.getvalue()
+        export_type = MIME_XLSX
+    google.responses[("GET", "export")] = payload
+    result = call(services, "drive_read_file", file_id="f1")
+    assert ("| Example | 42 |" if mime_type == MIME_SHEET else "Native text") in result["text"]
+    assert google.calls[-1] == (
+        "GET",
+        f"{DRIVE_API}/f1/export",
+        {"params": {"mimeType": export_type}, "stream": True},
+    )
+
+
+@pytest.mark.parametrize(
+    ("mime_type", "raw", "error"),
+    [(MIME_FOLDER, False, "no file content"), (MIME_DOC, True, "cannot be downloaded raw")],
+)
+def test_drive_rejects_read_when_no_media_is_available(services, google, mime_type, raw, error):
+    google.responses[("GET", "f1")] = drive_item(mime_type)
+    with pytest.raises(ToolError, match=error):
+        call(services, "drive_read_file", file_id="f1", raw=raw)
+    assert len(google.calls) == 1
+
+
+@pytest.mark.parametrize("mime_type", ["application/zip", "application/vnd.google-apps.form"])
+def test_drive_skips_unsupported_media(services, google, mime_type):
+    google.responses[("GET", "f1")] = drive_item(mime_type)
+    result = call(services, "drive_read_file", file_id="f1")
+    assert ("raw=True" if mime_type == "application/zip" else "cannot be exported") in result[
+        "message"
+    ]
+    assert len(google.calls) == 1
+
+
+@pytest.mark.parametrize("size", ["4", None])
+def test_drive_limits_download_size_before_or_during_transfer(services, google, monkeypatch, size):
+    monkeypatch.setattr(drive, "MAX_ATTACHMENT_BYTES", 3)
+    google.responses[("GET", "f1")] = drive_item(size=size)
+    google.responses[("GET", "f1", "media")] = b"abcd"
+    with pytest.raises(ToolError, match="size limit"):
+        call(services, "drive_read_file", file_id="f1", raw=True)
+    assert len(google.calls) == (2 if size is None else 1)
+
+
+@pytest.mark.parametrize(
+    ("mime_type", "suffix"), [("application/pdf", ".pdf"), ("image/png", ".png")]
+)
+def test_drive_reads_pdf_and_image_with_gemini(services, google, mime_type, suffix):
+    def ocr(raw, extension):
+        assert (raw, extension) == (b"scan", suffix)
+        return "Converted"
+
+    services.gemini = lambda _: SimpleNamespace(ocr=ocr)
+    google.responses[("GET", "f1")] = drive_item(mime_type)
+    google.responses[("GET", "f1", "media")] = b"scan"
+    assert call(services, "drive_read_file", file_id="f1")["text"] == "Converted"
+
+
+def test_drive_reports_ocr_failure(services, google):
+    def ocr(raw, suffix):
+        raise GeminiError("Gemini unavailable")
+
+    services.gemini = lambda _: SimpleNamespace(ocr=ocr)
+    google.responses[("GET", "f1")] = drive_item("application/pdf")
+    google.responses[("GET", "f1", "media")] = b"scan"
+    with pytest.raises(ToolError, match="Gemini unavailable"):
+        call(services, "drive_read_file", file_id="f1")
+
+
+@pytest.mark.parametrize(
+    ("configured", "explicit", "parents"),
+    [("lisa", None, ["lisa"]), ("lisa", "other", ["other"]), ("", None, None)],
+)
+def test_drive_creates_folder(world, services, google, configured, explicit, parents):
+    world.config.google.drive_root_folder_id = configured
+    google.responses[("POST", "files")] = drive_item(MIME_FOLDER, name="New", parents=parents or [])
+    result = call(services, "drive_create_folder", name="New", parent_id=explicit)
+    assert result["is_folder"] and result["parents"] == (parents or [])
+    method, url, kwargs = google.calls[0]
+    assert (method, url) == ("POST", DRIVE_API)
+    assert kwargs["params"] == drive.METADATA_PARAMS
+    assert kwargs["json"] == {
+        "name": "New",
+        "mimeType": MIME_FOLDER,
+        **({"parents": parents} if parents else {}),
+    }
+
+
+def multipart_payload(kwargs):
+    content_type = kwargs["headers"]["Content-Type"]
+    message = email.message_from_bytes(
+        f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n".encode() + kwargs["data"],
+        policy=policy.default,
+    )
+    assert message.get_content_type() == "multipart/related"
+    metadata, media = list(message.iter_parts())
+    assert metadata.get_content_type() == "application/json"
+    return json.loads(metadata.get_payload(decode=True)), media
+
+
+@pytest.mark.parametrize(
+    ("name", "inputs", "mime_type", "data", "parent_id", "configured"),
+    [
+        ("Example.html", {"content": "café"}, "text/html", "café".encode(), None, "lisa"),
+        ("Example", {"content_base64": "AP8="}, "application/octet-stream", b"\x00\xff", "p", ""),
+        ("Example", {"content": ""}, "text/plain", b"", None, ""),
+        ("Example", {"content_base64": "", "mime_type": "image/png"}, "image/png", b"", None, ""),
+    ],
+)
+def test_drive_creates_file(
+    world, services, google, name, inputs, mime_type, data, parent_id, configured
+):
+    world.config.google.drive_root_folder_id = configured
+    google.responses[("POST", "files")] = drive_item(mime_type, name=name)
+    result = call(services, "drive_create_file", name=name, parent_id=parent_id, **inputs)
+    assert (result["name"], result["mime_type"]) == (name, mime_type)
+    method, url, kwargs = google.calls[0]
+    assert (method, url) == ("POST", drive.UPLOAD)
+    assert kwargs["params"] == {**drive.METADATA_PARAMS, "uploadType": "multipart"}
+    metadata, media = multipart_payload(kwargs)
+    parent = parent_id or configured
+    assert metadata == {
+        "name": name,
+        "mimeType": mime_type,
+        **({"parents": [parent]} if parent else {}),
+    }
+    assert media.get_content_type() == mime_type
+    assert media.get_payload(decode=True) == data
+    assert "content" not in logs(world)[0]["args_summary"]
+    assert f'name="{name}"' in logs(world)[0]["args_summary"]
+
+
+@pytest.mark.parametrize(
+    ("tool", "params", "inputs", "error"),
+    [
+        ("drive_create_file", {"name": "New"}, {}, "exactly one"),
+        (
+            "drive_create_file",
+            {"name": "New"},
+            {"content": "", "content_base64": ""},
+            "exactly one",
+        ),
+        ("drive_create_file", {"name": "New"}, {"content_base64": "!!!="}, "standard base64"),
+        ("drive_create_file", {"name": "New"}, {"content_base64": "YWJjZA=="}, "size limit"),
+        ("drive_update_file", {"file_id": "f1"}, {}, "at least one"),
+        (
+            "drive_update_file",
+            {"file_id": "f1"},
+            {"content": "", "content_base64": ""},
+            "at most one",
+        ),
+        ("drive_update_file", {"file_id": "f1"}, {"content": "éé"}, "size limit"),
+    ],
+)
+def test_drive_rejects_invalid_write_input(
+    world,
+    services,
+    google,
+    monkeypatch,
+    tool,
+    params,
+    inputs,
+    error,
+):
+    monkeypatch.setattr(drive, "MAX_ATTACHMENT_BYTES", 3)
+    with pytest.raises(ToolError, match=error):
+        call(services, tool, **params, **inputs)
+    assert not google.calls
+    assert "content" not in logs(world)[0]["args_summary"]
+
+
+def test_drive_rejects_invalid_upload_mime_type(services, google):
+    with pytest.raises(ToolError, match="mime_type must be a media type"):
+        call(services, "drive_create_file", name="New", content="", mime_type="text/plain\r\nx: y")
+    assert not google.calls
+
+
+@pytest.mark.parametrize(
+    ("tool", "arguments"),
+    [
+        ("drive_create_file", {"name": "New", "content": ["synthetic-private-text"]}),
+        ("drive_update_file", {"file_id": "f1", "content_base64": ["synthetic-private-text"]}),
+    ],
+)
+def test_drive_upload_content_is_not_logged_on_validation_error(world, services, tool, arguments):
+    with pytest.raises(ToolError):
+        call(services, tool, **arguments)
+    entry = logs(world)[0]
+    assert entry["status"] == "error"
+    assert "synthetic-private-text" not in entry["args_summary"]
+    assert "synthetic-private-text" not in entry["error"]
+
+
+def test_drive_updates_folder_name_and_parent(services, google):
+    google.responses = {
+        ("GET", "f1"): drive_item(MIME_FOLDER, parents=["old"]),
+        ("PATCH", "f1"): drive_item(MIME_FOLDER, name="Renamed", parents=["new"]),
+    }
+    file = call(
+        services, "drive_update_file", file_id="f1", name="Renamed", move_to_parent_id="new"
+    )
+    assert file["name"] == "Renamed" and file["parents"] == ["new"]
+    assert google.calls == [
+        ("GET", f"{DRIVE_API}/f1", {"params": drive.METADATA_PARAMS}),
+        (
+            "PATCH",
+            f"{DRIVE_API}/f1",
+            {
+                "params": {**drive.METADATA_PARAMS, "addParents": "new", "removeParents": "old"},
+                "json": {"name": "Renamed"},
+            },
+        ),
+    ]
+
+
+def test_drive_same_parent_does_not_patch(services, google):
+    google.responses[("GET", "f1")] = drive_item(parents=["existing"])
+    file = call(services, "drive_update_file", file_id="f1", move_to_parent_id="existing")
+    assert file["parents"] == ["existing"]
+    assert len(google.calls) == 1
+
+
+@pytest.mark.parametrize("replace_mime", [None, "application/xml"])
+def test_drive_updates_content_and_moves_file(world, services, google, replace_mime):
+    google.responses = {
+        ("GET", "f1"): drive_item("application/json"),
+        ("PATCH", "f1"): drive_item(replace_mime or "application/json", parents=["new"]),
+    }
+    file = call(
+        services,
+        "drive_update_file",
+        file_id="f1",
+        content_base64="e30=",
+        mime_type=replace_mime,
+        move_to_parent_id="new",
+    )
+    assert file["parents"] == ["new"]
+    method, url, kwargs = google.calls[-1]
+    assert (method, url) == ("PATCH", f"{drive.UPLOAD}/f1")
+    assert kwargs["params"] == {
+        **drive.METADATA_PARAMS,
+        "uploadType": "multipart",
+        "addParents": "new",
+    }
+    metadata, media = multipart_payload(kwargs)
+    assert metadata == ({"mimeType": replace_mime} if replace_mime else {})
+    assert media.get_content_type() == (replace_mime or "application/json")
+    assert media.get_payload(decode=True) == b"{}"
+    assert "content" not in logs(world)[0]["args_summary"]
+
+
+def test_drive_rejects_replacing_folder_content(services, google):
+    google.responses[("GET", "f1")] = drive_item(MIME_FOLDER)
+    with pytest.raises(ToolError, match="no file content"):
+        call(services, "drive_update_file", file_id="f1", content="")
+    assert len(google.calls) == 1
+
+
+def test_drive_deletes_to_trash_by_default(services, google):
+    google.responses[("PATCH", "f1")] = drive_item(MIME_FOLDER, trashed=True)
+    assert call(services, "drive_delete_file", file_id="f1")["trashed"] is True
+    assert google.calls == [
+        ("PATCH", f"{DRIVE_API}/f1", {"params": drive.METADATA_PARAMS, "json": {"trashed": True}})
+    ]
+
+
+def test_drive_permanently_deletes_without_json_response(services, google):
+    google.status = 204
+    google.responses[("DELETE", "f1")] = b""
+    assert call(services, "drive_delete_file", file_id="f1", permanent=True) == {
+        "id": "f1",
+        "deleted": True,
+    }
+    assert google.calls == [("DELETE", f"{DRIVE_API}/f1", {"params": drive.ALL_DRIVES})]
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "message"),
+    [
+        (401, {}, LOGIN_URL),
+        (403, {"message": "Request had insufficient authentication scopes."}, LOGIN_URL),
+        (403, {"reason": "insufficientFilePermissions"}, "Google API 403"),
+        (404, {"message": "File not found"}, "Google API 404.*File not found"),
+    ],
+)
+def test_drive_surfaces_auth_and_api_failures(services, google, status, body, message):
+    google.status = status
+    google.responses[("DELETE", "f1")] = body
+    with pytest.raises(ToolError, match=message):
+        call(services, "drive_delete_file", file_id="f1", permanent=True)
+
+
 def test_contacts_and_calendar(services, google):
     google.responses = {
         ("GET", "people:searchContacts"): {
@@ -656,6 +1088,13 @@ def test_contacts_and_calendar(services, google):
         ("calendar_list_events", {"time_min": "2024-01-01", "time_max": "2024-01-02"}),
         ("calendar_create_event", {"summary": "s", "start": "2024-01-01", "end": "2024-01-02"}),
         ("calendar_update_event", {"event_id": "e", "summary": "s"}),
+        ("drive_list_files", {}),
+        ("drive_get_file", {"file_id": "f1"}),
+        ("drive_read_file", {"file_id": "f1"}),
+        ("drive_create_folder", {"name": "New"}),
+        ("drive_create_file", {"name": "New", "content": ""}),
+        ("drive_update_file", {"file_id": "f1", "name": "New"}),
+        ("drive_delete_file", {"file_id": "f1"}),
     ],
 )
 def test_missing_login_gives_the_link(world, services, google, tool, arguments):

@@ -70,8 +70,10 @@ it was first started with, so changing it in the file alone breaks the connectio
 5. Create a **Gemini API key** in [Google AI Studio](https://aistudio.google.com/apikey).
 6. Enter `oauth_client_id`, `oauth_client_secret` and `gemini_api_key` in the configuration page.
 
-Lisa asks for read access to Drive and Contacts, read and draft access to Gmail (it has no tool
-that sends), and read and write access to Calendar.
+Lisa asks for read and write access to Drive and Calendar, read access to Contacts, and read and
+draft access to Gmail (it has no tool that sends). Lisa uses its direct Drive tools only when you
+explicitly request the operation. If you previously connected with read-only Drive access, reconnect
+your Google account to grant the new permissions.
 
 ## Check before the first ingestion
 
