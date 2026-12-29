@@ -52,6 +52,7 @@ class Run:
             "trigger": trigger,
             "git_commit": None,
             "counts": {},
+            "conversion": None,
             "steps": [
                 {
                     "name": name,
@@ -103,6 +104,23 @@ class Run:
             self.report["progress"] = message
             self._publish()
 
+    def start_conversions(self, total: int) -> None:
+        with self._mutex:
+            self.report["conversion"] = {"total": total, "done": 0, "active": {}}
+            self._publish()
+
+    def file_started(self, path: str) -> None:
+        with self._mutex:
+            self.report["conversion"]["active"][path] = utc_now_iso()
+            self._publish()
+
+    def file_finished(self, path: str) -> None:
+        with self._mutex:
+            conversion = self.report["conversion"]
+            del conversion["active"][path]
+            conversion["done"] += 1
+            self._publish()
+
     def _find(self, name: str) -> dict[str, Any]:
         return next(step for step in self.report["steps"] if step["name"] == name)
 
@@ -115,6 +133,7 @@ class Run:
 
     def end_step(self, summary: str, *, failed: bool = False) -> None:
         step, self._current = self._current, None
+        self.report["conversion"] = None
         if step is None:
             return
         status = "warning" if step["errors"] or step["warnings"] else "ok"

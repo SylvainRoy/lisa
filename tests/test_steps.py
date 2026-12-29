@@ -1,3 +1,5 @@
+import json
+
 from lisa.common.config import config_path, load_config
 from lisa.ingestion import pipeline, runs
 
@@ -64,6 +66,39 @@ def test_failures_are_attached_to_their_step(world):
     failure = next(line for line in progress if line.endswith("FAILED b.pdf: unreadable"))
     assert progress.index("converting b.pdf") < progress.index(failure)
     assert not any(line.startswith("extracting graph") for line in progress)
+
+
+def test_conversions_are_tracked_while_they_run(world):
+    world.drive.add("a", "a.pdf", "alpha")
+    world.drive.add("b", "b.pdf", "beta")
+    ocr = world.gemini.ocr
+    seen = {}
+
+    def observe(data, suffix):
+        conversion = runs.current_status(world.redis)["run"]["conversion"]
+        name = "a.pdf" if data == b"alpha" else "b.pdf"
+        seen[name] = (conversion["total"], name in conversion["active"])
+        if data == b"beta":
+            raise RuntimeError("unreadable")
+        return ocr(data, suffix)
+
+    world.gemini.ocr = observe
+    finished = []
+    publish = world.redis.publish
+
+    def record(channel, payload):
+        conversion = json.loads(payload)["conversion"]
+        if conversion:
+            finished.append((conversion["done"], sorted(conversion["active"])))
+        return publish(channel, payload)
+
+    world.redis.publish = record
+
+    report = pipeline.run_ingestion("test", world.services)
+
+    assert seen == {"a.pdf": (2, True), "b.pdf": (2, True)}
+    assert finished[-1] == (2, [])
+    assert report["conversion"] is None
 
 
 def test_a_step_that_achieved_nothing_is_an_error(world):

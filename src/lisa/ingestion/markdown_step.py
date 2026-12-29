@@ -228,6 +228,8 @@ def execute(
     drive: DriveClient,
     gemini: Gemini,
     progress: Callable[[str], None],
+    on_start: Callable[[str], None] = lambda _: None,
+    on_finish: Callable[[str], None] = lambda _: None,
 ) -> tuple[int, dict[str, str]]:
     """Apply the plan, saving the manifest after each file. Return (converted, failures)."""
     _relocate(repo, plan, progress)
@@ -239,8 +241,12 @@ def execute(
     taken = {e.output for e in entries.values()}
 
     def convert_file(file: DriveFile) -> tuple[str, str]:
-        progress(f"converting {file.rel_path}")
-        return convert(file, drive, gemini)
+        on_start(file.rel_path)
+        try:
+            progress(f"converting {file.rel_path}")
+            return convert(file, drive, gemini)
+        finally:
+            on_finish(file.rel_path)
 
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
         futures = {pool.submit(convert_file, item.file): item for item in pending}

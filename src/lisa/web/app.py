@@ -1,6 +1,7 @@
 """The management web UI."""
 
 import logging
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,11 +27,25 @@ HERE = Path(__file__).parent
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MAX_LISTED = 200
-SHOWN_LOG_LINES = 100
 MCP_URL = "http://127.0.0.1:8000/mcp"
 
 logger = logging.getLogger("lisa.web")
 templates = Jinja2Templates(directory=HERE / "templates")
+
+
+def _conversion(run: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The run's file conversions, with the time spent on each active one."""
+    conversion = run.get("conversion") if run else None
+    if not conversion or not conversion["total"]:
+        return None
+    now = datetime.now(UTC)
+    active = []
+    for path, started in conversion["active"].items():
+        seconds = max(0, int((now - datetime.fromisoformat(started)).total_seconds()))
+        minutes, seconds = divmod(seconds, 60)
+        elapsed = f"{minutes}m {seconds:02}s" if minutes else f"{seconds}s"
+        active.append({"path": path, "elapsed": elapsed})
+    return {**conversion, "active": active}
 
 
 def create_app(services: Services | None = None) -> FastAPI:
@@ -139,7 +154,8 @@ def create_app(services: Services | None = None) -> FastAPI:
             return {
                 "running": status["state"] == "running",
                 "run": run,
-                "lines": list(reversed(run["log_lines"][-SHOWN_LOG_LINES:])) if run else [],
+                "lines": list(reversed(run["log_lines"])) if run else [],
+                "conversion": _conversion(run),
                 "token": token,
                 "history": read_history() if changed else None,
                 "error": None,

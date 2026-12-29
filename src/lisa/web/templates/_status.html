@@ -11,8 +11,16 @@
       {% if running %}step <strong>{{ run.step }}</strong>: {{ run.progress }}
       {% else %}last run finished {{ run.finished_at or "without a report" }}{% endif %}
     </p>
+    {% if running and conversion %}
+      <p>Converting files: <strong>{{ conversion.done }}/{{ conversion.total }}</strong> done</p>
+      {% if conversion.active %}
+      <ul>
+        {% for file in conversion.active %}<li>{{ file.path }} <span class="elapsed">{{ file.elapsed }}</span></li>{% endfor %}
+      </ul>
+      {% endif %}
+    {% endif %}
     {% if run.steps %}{{ steps_table(run.steps) }}{% endif %}
-    {% if running %}<pre class="log">{{ lines | join("\n") }}</pre>{% endif %}
+    {% if lines %}<pre class="log">{{ lines | join("\n") }}</pre>{% endif %}
   {% endif %}
 </div>
 {% if oob and history is defined and history is not none %}

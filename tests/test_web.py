@@ -417,3 +417,35 @@ def test_ingestion_page_shows_how_each_step_went(web):
 
     page = web.client.get("/ingestion").text
     assert "markdown: error" in page and "neo4j: skipped" in page
+
+
+def test_live_panel_lists_the_files_being_converted(web):
+    run = runs.Run(web.world.redis, "web")
+    run.step("markdown")
+    run.start_conversions(3)
+    run.file_started("done.pdf")
+    run.file_finished("done.pdf")
+    run.file_started("<big>.pdf")
+    run.report["conversion"]["active"]["<big>.pdf"] = "2000-01-01T00:00:00+00:00"
+    run.file_started("new.pdf")
+
+    text = web.client.get("/ingestion/status").text
+
+    assert "1/3</strong> done" in text and "done.pdf" not in text
+    assert re.search(r'&lt;big&gt;\.pdf <span class="elapsed">\d+m \d\ds</span>', text)
+    assert re.search(r'new\.pdf <span class="elapsed">\d+s</span>', text)
+
+    run.end_step("converted")
+    assert "Converting files" not in web.client.get("/ingestion/status").text
+    run.finish("success")
+
+
+def test_live_log_keeps_every_line_after_the_run(web):
+    run = runs.Run(web.world.redis, "web")
+    for number in range(150):
+        run.log(f"line-{number:03}")
+    run.finish("success")
+
+    text = web.client.get("/ingestion/status").text
+
+    assert "line-000" in text and "line-149" in text and "every 10s" in text

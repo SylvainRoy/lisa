@@ -56,7 +56,16 @@ def _sync_markdown(run: Run, config: Config, services: Services, repo: Path) -> 
     )
     for path in plan.edited:
         run.log(f"Kept hand-edited Markdown (source changed): {path}")
-    converted, failed = markdown_step.execute(repo, plan, drive, services.gemini(config), run.log)
+    run.start_conversions(len(plan.to_convert))
+    converted, failed = markdown_step.execute(
+        repo,
+        plan,
+        drive,
+        services.gemini(config),
+        run.log,
+        on_start=run.file_started,
+        on_finish=run.file_finished,
+    )
     summary = plan.summary()
     run.count(
         converted=converted,
