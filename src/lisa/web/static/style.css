@@ -20,6 +20,8 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; vertical-align: top; padding: .4rem .7rem; border-bottom: 1px solid var(--border); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; background: #f1f2f4; padding: .5rem; border-radius: 4px; font-size: .8rem; }
 pre.log { max-height: 20rem; overflow: auto; }
+tr.run-details { display: none; }
+tr:has(details[open]) + tr.run-details { display: table-row; }
 .elapsed { color: var(--muted); margin-left: .5rem; }
 pre.error { color: var(--error); }
 .badge { display: inline-block; padding: 0 .5rem; border-radius: 1rem; font-size: .8rem; background: #e7e9ed; }

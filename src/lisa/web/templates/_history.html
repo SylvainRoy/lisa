@@ -17,17 +17,21 @@
       <td>
         <details>
           <summary>{{ report.errors | length }} error(s)</summary>
-          <p>Commit: <code>{{ (report.git_commit or "none")[:10] }}</code></p>
-          {% if report.steps %}
-          {{ steps_table(report.steps) }}
-          {% else %}
-          {% if report.counts %}
-          <dl>{% for name, value in report.counts.items() %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
-          {% endif %}
-          {% endif %}
-          {% if report.errors %}<pre class="error">{{ report.errors | join("\n") }}</pre>{% endif %}
-          <pre class="log">{{ report.log_lines | join("\n") }}</pre>
         </details>
+      </td>
+    </tr>
+    <tr class="run-details">
+      <td colspan="6">
+        <p>Commit: <code>{{ (report.git_commit or "none")[:10] }}</code></p>
+        {% if report.steps %}
+        {{ steps_table(report.steps) }}
+        {% else %}
+        {% if report.counts %}
+        <dl>{% for name, value in report.counts.items() %}<dt>{{ name }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
+        {% endif %}
+        {% endif %}
+        {% if report.errors %}<pre class="error">{{ report.errors | join("\n") }}</pre>{% endif %}
+        <pre class="log">{{ report.log_lines | join("\n") }}</pre>
       </td>
     </tr>
     {% endfor %}

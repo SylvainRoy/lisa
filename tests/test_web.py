@@ -378,6 +378,7 @@ def test_history_shows_ten_reports(web):
         )
     text = web.client.get("/ingestion").text
     assert "run-11" in text and "run-02" in text and "run-01" not in text
+    assert text.count('<tr class="run-details">\n      <td colspan="6">') == 10
 
 
 def test_mcp_log_table(web):
