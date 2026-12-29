@@ -158,18 +158,108 @@ to find what changed. To copy or back up either repository, use git from your co
 
 ## MCP clients
 
-The web UI dashboard (`http://127.0.0.1:8080/#mcp`) shows these steps.
+Lisa serves Streamable HTTP at `http://127.0.0.1:8000/mcp`. The [web dashboard](http://127.0.0.1:8080/#mcp)
+also has a connection guide.
 
-The server is at `http://127.0.0.1:8000/mcp`. It accepts local requests without authentication
-unless `mcp_bearer_token` is set in `[security]`; then every client must send it. Without a token
-set, leave out the header below. Any program on your machine can use an unprotected server, which
-reads your mail and writes to your graph and calendar, so setting a token is recommended.
+### Generate and configure a bearer token
+
+```bash
+openssl rand -hex 32
+```
+
+Save the generated value as `mcp_bearer_token` under `[security]` in
+`$LISA_DATA_DIR/config/config.toml`, or set it in the [web configuration](http://127.0.0.1:8080/config).
+Run `./lisa stop` and `./lisa start` to apply the change. Use that same value wherever the examples
+refer to `LISA_MCP_TOKEN` or `<token>`. Keep it out of source control and plugin archives.
+
+A bearer token is **optional for local connections**, but recommended: without it, any program
+on your computer can use Lisa's tools. To run without authentication, leave `mcp_bearer_token`
+empty and omit the authorization header from the client.
+
+For the terminal examples that use `LISA_MCP_TOKEN`, enter the token in Bash without typing it
+into your shell history:
+
+```bash
+read -rsp 'Lisa bearer token: ' LISA_MCP_TOKEN; printf '\n'
+export LISA_MCP_TOKEN
+```
+
+### 1. Set up the plugin from the command line
+
+The plugin bundles the Lisa skill and MCP connection settings. From the repository root:
+
+- **Devin Desktop (Devin Local) or Devin CLI:** Run `devin plugins install --local ./plugin/lisa`,
+  then open a new local session with `LISA_MCP_TOKEN` available to the client.
+- **Claude Code:** Run `claude --plugin-dir ./plugin/lisa` from the shell with `LISA_MCP_TOKEN`
+  set. This loads the plugin for that session.
+- **Google Antigravity:** Run `agy plugin install ./plugin/lisa`, then enable **Lisa** and enter
+  your token when prompted for `LISA_MCP_TOKEN`.
+- **Claude Cowork:** There is no Cowork CLI install step. Use the
+  [plugin upload instructions](plugin/lisa/README.md#2-set-up-the-plugin-manually) and make the
+  token available to the local session.
+
+See the [plugin guide](plugin/lisa/README.md) for manual plugin setup and client limitations.
+For clients that can't use this local bundle, use MCP-only setup below.
+
+### 2. Set up only the MCP server from the command line
+
+These commands register the already-running Lisa server, without the Lisa skill.
 
 **Claude Code**
 
 ```bash
 claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
-  --header "Authorization: Bearer <token>"
+  --header "Authorization: Bearer $LISA_MCP_TOKEN"
+```
+
+**Devin Desktop (Devin Local) or Devin CLI**
+
+```bash
+devin mcp add --scope user --header "Authorization: Bearer $LISA_MCP_TOKEN" \
+  lisa http://127.0.0.1:8000/mcp
+```
+
+**Google Antigravity**
+
+```bash
+agy mcp add --type http -H "Authorization: Bearer $LISA_MCP_TOKEN" lisa http://127.0.0.1:8000/mcp
+```
+
+**GitHub Copilot in VS Code** (editor-managed MCP configuration; start VS Code with
+`LISA_MCP_TOKEN` in its environment)
+
+```bash
+code --add-mcp '{"name":"lisa","type":"http","url":"http://127.0.0.1:8000/mcp","headers":{"Authorization":"Bearer ${env:LISA_MCP_TOKEN}"}}'
+```
+
+If you use the native Copilot configuration shared with **GitHub Copilot CLI**, add Lisa there
+instead:
+
+```bash
+copilot mcp add --transport http --header 'Authorization: Bearer ${LISA_MCP_TOKEN}' \
+  lisa http://127.0.0.1:8000/mcp
+```
+
+**Claude Desktop**, **Claude Cowork**, and **Devin on the web** do not have a corresponding CLI
+command for registering Lisa on those surfaces. See their manual options below.
+
+### 3. Set up manually by editing the client configuration
+
+Merge the `lisa` entry into the client's existing configuration, preserving other entries.
+Replace `<token>` with your bearer token where shown, and keep populated files private.
+
+**Claude Code** (project-root `.mcp.json`; launch Claude Code with `LISA_MCP_TOKEN` set)
+
+```json
+{
+  "mcpServers": {
+    "lisa": {
+      "type": "http",
+      "url": "http://127.0.0.1:8000/mcp",
+      "headers": { "Authorization": "Bearer ${LISA_MCP_TOKEN}" }
+    }
+  }
+}
 ```
 
 **Claude Desktop** (`claude_desktop_config.json`, through the `mcp-remote` bridge, needs Node.js)
@@ -186,7 +276,11 @@ claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
 }
 ```
 
-**GitHub Copilot in VS Code** (`.vscode/mcp.json`)
+**Claude Cowork:** Use the Claude Desktop configuration above if your Cowork session supports
+that local MCP connection. A cloud connector cannot reach Lisa's loopback address.
+
+**GitHub Copilot in VS Code** (`.vscode/mcp.json` for editor-managed MCP; start VS Code with
+`LISA_MCP_TOKEN` in its environment)
 
 ```json
 {
@@ -194,11 +288,15 @@ claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
     "lisa": {
       "type": "http",
       "url": "http://127.0.0.1:8000/mcp",
-      "headers": { "Authorization": "Bearer <token>" }
+      "headers": { "Authorization": "Bearer ${env:LISA_MCP_TOKEN}" }
     }
   }
 }
 ```
+
+For native **GitHub Copilot** configuration, use `~/.copilot/mcp-config.json` (or
+`$COPILOT_HOME/mcp-config.json`) with the same entry under `mcpServers` instead of `servers`,
+and use `${LISA_MCP_TOKEN}` in the header instead of `${env:LISA_MCP_TOKEN}`.
 
 **Devin Desktop or Devin CLI** (`~/.config/devin/mcp_config.json`)
 
@@ -208,6 +306,19 @@ claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
     "lisa": {
       "url": "http://127.0.0.1:8000/mcp",
       "transport": "http",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+**Google Antigravity** (`~/.gemini/config/mcp_config.json`)
+
+```json
+{
+  "mcpServers": {
+    "lisa": {
+      "serverUrl": "http://127.0.0.1:8000/mcp",
       "headers": { "Authorization": "Bearer <token>" }
     }
   }

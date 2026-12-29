@@ -226,13 +226,11 @@ Lisa is starting; the services can take a minute to answer (check with ./lisa st
   Neo4j Browser   http://127.0.0.1:7474
   RedisInsight    http://127.0.0.1:8001
 
-Recommended: use the Lisa plugin in plugin/lisa/ to connect Devin Desktop,
-Claude Code, Claude Cowork, or Google Antigravity. It bundles the Lisa skill
-and MCP connection settings. See plugin/lisa/README.md for setup.
+Connect an AI assistant to http://127.0.0.1:8000/mcp (Streamable HTTP):
+  README.md              Bearer token, plugin, and MCP-only setup by assistant
+  plugin/lisa/README.md  Recommended plugin setup (Lisa skill and MCP settings)
 
-For manual setup: connect directly to http://127.0.0.1:8000/mcp (Streamable HTTP).
-See http://127.0.0.1:8080/#mcp. If mcp_bearer_token is set, send:
-  Authorization: Bearer <your mcp_bearer_token>
+The web dashboard also has a connection guide: http://127.0.0.1:8080/#mcp
 EOF
         ;;
     stop)
