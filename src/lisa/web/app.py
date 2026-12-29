@@ -206,7 +206,7 @@ def create_app(services: Services | None = None) -> FastAPI:
                 message = "An ingestion run is already in progress."
             else:
                 message = f"Ingestion service error {response.status_code}: {response.text[:500]}"
-        result = page(request, "_message.html", message=message, ok=ok)
+        result = page(request, "_run_message.html", message=message, ok=ok)
         result.headers["HX-Trigger"] = "ingestion-changed"
         return result
 

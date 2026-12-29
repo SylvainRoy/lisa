@@ -27,6 +27,9 @@
     {% if lines %}<pre class="log">{{ lines | join("\n") }}</pre>{% endif %}
   {% endif %}
 </div>
+{% if oob and not running and not error %}
+<div id="run-started-message" hx-swap-oob="innerHTML"></div>
+{% endif %}
 {% if oob and history is defined and history is not none %}
 <div id="history" hx-swap-oob="true">{% include "_history.html" %}</div>
 {% endif %}

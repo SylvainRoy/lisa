@@ -1,0 +1,2 @@
+<div id="run-started-message">{% if ok %}{% include "_message.html" %}{% endif %}</div>
+{% if message is defined and not ok %}{% include "_message.html" %}{% endif %}

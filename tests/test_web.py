@@ -323,9 +323,12 @@ def test_run_and_follow_it(web):
     web.world.drive.add("a", "a.pdf", "alpha")
     idle = web.client.get("/ingestion").text
     assert "every 10s" in idle and "No report yet" in idle
+    assert '<div id="run-started-message"></div>' in idle
+    assert "hx-swap-oob" not in idle
 
     response = web.client.post("/ingestion/run", headers=ORIGIN)
     assert "Ingestion started" in response.text
+    assert '<div id="run-started-message"><p class="message ok">Ingestion started.' in response.text
     assert response.headers["hx-trigger"] == "ingestion-changed"
     for _ in range(100):
         if runs.current_status(web.world.redis)["state"] == "idle":
@@ -334,12 +337,15 @@ def test_run_and_follow_it(web):
 
     updated = web.client.get("/ingestion/status?seen=old:idle").text
     assert 'hx-swap-oob="true"' in updated and ">web<" in updated
+    clear_banner = '<div id="run-started-message" hx-swap-oob="innerHTML"></div>'
+    assert clear_banner in updated
     assert "converting a.pdf" in updated
     assert "indexing a.md" in updated
     assert "extracting graph from a.md" in updated
     run_id = runs.current_status(web.world.redis)["run"]["run_id"]
     unchanged = web.client.get(f"/ingestion/status?seen={run_id}:idle").text
-    assert "hx-swap-oob" not in unchanged
+    assert '<div id="history" hx-swap-oob' not in unchanged
+    assert clear_banner in unchanged
 
 
 def test_running_state_polls_and_shows_the_log(web):
@@ -348,7 +354,11 @@ def test_running_state_polls_and_shows_the_log(web):
     run.log("converting <x>")
     text = web.client.get("/ingestion/status").text
     assert "every 2s" in text and "converting &lt;x&gt;" in text and "markdown" in text
-    assert "already in progress" in web.client.post("/ingestion/run", headers=ORIGIN).text
+    assert 'id="run-started-message"' not in text
+    rejected = web.client.post("/ingestion/run", headers=ORIGIN).text
+    assert "already in progress" in rejected
+    assert '<div id="run-started-message"></div>' in rejected
+    assert '<p class="message error">An ingestion run is already in progress.' in rejected
     run.finish("success")
 
 

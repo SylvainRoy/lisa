@@ -9,7 +9,7 @@
           hx-disabled-elt="this">Run Ingestion</button>
   <span id="checking" class="htmx-indicator">Checking… this can take a few minutes.</span>
 </div>
-<div id="run-message"></div>
+<div id="run-message">{% include "_run_message.html" %}</div>
 <div id="check-result"></div>
 <h2>Current state</h2>
 {% with oob = false %}{% include "_status.html" %}{% endwith %}
