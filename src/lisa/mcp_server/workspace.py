@@ -1,6 +1,7 @@
 """Gmail, Contacts and Calendar tools over the Google REST APIs."""
 
 import base64
+import mimetypes
 import re
 from collections.abc import Callable, Iterator
 from email.message import EmailMessage
@@ -12,7 +13,7 @@ from urllib.parse import quote
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from google.auth.exceptions import RefreshError
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 from lisa.common.gemini import MIME_TYPES, Gemini, GeminiError
 from lisa.common.google_auth import GoogleLoginRequired, login_url
@@ -36,6 +37,13 @@ TEXT_APPLICATION_TYPES = {
 OCR_SUFFIXES = {mime_type: suffix for suffix, mime_type in MIME_TYPES.items()}
 
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_MIME_TOKEN_RE = re.compile(r"[\w!#$%&'*+.^\x60|~-]+", re.ASCII)
+
+
+class DraftAttachment(BaseModel):
+    filename: str
+    content_base64: str
+    mime_type: str | None = None
 
 
 class Google:
@@ -165,6 +173,14 @@ def _message_url(message_id: str) -> str:
     return f"{GMAIL}/messages/{quote(message_id, safe='')}"
 
 
+def _find_attachment(google: Google, url: str, part_id: str) -> dict[str, Any]:
+    message = google.request("GET", url, params={"format": "full"})
+    for part in _parts(message.get("payload", {})):
+        if part.get("partId", "") == part_id and _is_attachment(part):
+            return part
+    raise ToolError(f"No Gmail attachment with part_id {part_id!r} in this message.")
+
+
 def _check_attachment_size(size: int) -> None:
     if size > MAX_ATTACHMENT_BYTES:
         raise ToolError("Gmail attachment exceeds the 15 MiB size limit.")
@@ -267,7 +283,10 @@ def register(mcp: FastMCP, services: Services) -> None:
 
     @mcp.tool
     def gmail_read(message_id: str) -> dict[str, Any]:
-        """Email headers, text body and attachment part IDs for gmail_read_attachment."""
+        """Email headers, text body and attachment part IDs.
+
+        Use the part IDs with gmail_read_attachment or gmail_get_attachment.
+        """
         message = Google(services).request(
             "GET", _message_url(message_id), params={"format": "full"}
         )
@@ -288,12 +307,7 @@ def register(mcp: FastMCP, services: Services) -> None:
         """
         google = Google(services)
         url = _message_url(message_id)
-        message = google.request("GET", url, params={"format": "full"})
-        for part in _parts(message.get("payload", {})):
-            if part.get("partId", "") == part_id and _is_attachment(part):
-                break
-        else:
-            raise ToolError(f"No Gmail attachment with part_id {part_id!r} in this message.")
+        part = _find_attachment(google, url, part_id)
 
         details = _attachment_details(part)
         raw = _attachment_bytes(google, url, part.get("body", {}))
@@ -314,14 +328,35 @@ def register(mcp: FastMCP, services: Services) -> None:
         }
 
     @mcp.tool
+    def gmail_get_attachment(message_id: str, part_id: str) -> dict[str, Any]:
+        """Get an original attachment by its part ID from gmail_read, up to 15 MiB.
+
+        Decode content_base64 to recover the original file bytes without conversion.
+        """
+        google = Google(services)
+        url = _message_url(message_id)
+        part = _find_attachment(google, url, part_id)
+        raw = _attachment_bytes(google, url, part.get("body", {}))
+        return {
+            **_attachment_details(part),
+            "size": len(raw),
+            "content_base64": base64.b64encode(raw).decode("ascii"),
+        }
+
+    @mcp.tool
     def gmail_create_draft(
         to: str,
         subject: str,
         body: str,
         cc: str | None = None,
         reply_to_message_id: str | None = None,
+        attachments: list[DraftAttachment] | None = None,
     ) -> dict[str, Any]:
-        """Save a draft in Gmail. It is never sent. Separate several addresses with commas."""
+        """Save a draft in Gmail without sending it. Separate addresses with commas.
+
+        Attachments take a filename, standard base64 file bytes (content_base64), and an
+        optional MIME type. The total decoded attachment size may not exceed 15 MiB.
+        """
         google = Google(services)
         draft = EmailMessage()
         draft["To"] = to
@@ -341,6 +376,25 @@ def register(mcp: FastMCP, services: Services) -> None:
                 draft["In-Reply-To"] = parent
                 draft["References"] = f"{headers.get('references', '')} {parent}".strip()
         draft.set_content(body)
+        total_size = 0
+        for item in attachments or []:
+            filename = item.filename
+            if not filename.strip():
+                raise ToolError("Gmail draft attachment filename must not be empty.")
+            try:
+                raw = base64.b64decode("".join(item.content_base64.split()), validate=True)
+            except ValueError as exc:
+                raise ToolError(f"Invalid base64 for Gmail draft attachment {filename!r}.") from exc
+            total_size += len(raw)
+            if total_size > MAX_ATTACHMENT_BYTES:
+                raise ToolError("Total Gmail draft attachment size exceeds the 15 MiB size limit.")
+            mime_type = item.mime_type
+            if mime_type is None:
+                mime_type = mimetypes.guess_type(filename)[0] or "application/octet-stream"
+            maintype, _, subtype = mime_type.split(";", 1)[0].strip().partition("/")
+            if not (_MIME_TOKEN_RE.fullmatch(maintype) and _MIME_TOKEN_RE.fullmatch(subtype)):
+                maintype, subtype = "application", "octet-stream"
+            draft.add_attachment(raw, maintype=maintype, subtype=subtype, filename=filename)
         message["raw"] = base64.urlsafe_b64encode(draft.as_bytes()).decode()
         created = google.request("POST", f"{GMAIL}/drafts", json={"message": message})
         return {"draft_id": created["id"], "message_id": created.get("message", {}).get("id")}

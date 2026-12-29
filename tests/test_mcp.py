@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import time
+from email import policy
 from types import SimpleNamespace
 
 import pytest
@@ -35,6 +36,7 @@ TOOLS = {
     "gmail_search",
     "gmail_read",
     "gmail_read_attachment",
+    "gmail_get_attachment",
     "gmail_create_draft",
     "contacts_search",
     "calendar_list_events",
@@ -332,6 +334,72 @@ def test_gmail(services, google):
     assert not any("send" in url for _, url, _ in google.calls)
 
 
+def create_draft_with_attachments(services, attachments):
+    return call(
+        services,
+        "gmail_create_draft",
+        to="a@b.c",
+        subject="Hi",
+        body="Hello",
+        attachments=attachments,
+    )
+
+
+@pytest.mark.parametrize("count", [0, 1, 4])
+def test_gmail_create_draft_with_attachments(services, google, count):
+    google.responses[("POST", "drafts")] = {"id": "d1"}
+    files = [
+        ("rapport é.pdf", b"%PDF-\xff\xfb", "application/pdf; ignored=1", "application/pdf"),
+        ("note.txt", b"", None, "text/plain"),
+        ("data", b"\x00", None, "application/octet-stream"),
+        ("invalid.txt", b"data", "text/invalid/type", "application/octet-stream"),
+    ][:count]
+    attachments = [
+        {
+            "filename": filename,
+            "content_base64": "\n ".join(base64.b64encode(raw).decode()),
+            **({"mime_type": mime_type} if mime_type is not None else {}),
+        }
+        for filename, raw, mime_type, _ in files
+    ]
+    assert create_draft_with_attachments(services, attachments)["draft_id"] == "d1"
+    method, url, kwargs = google.calls[-1]
+    assert (method, url.split("/")[-1]) == ("POST", "drafts")
+    parsed = email.message_from_bytes(
+        base64.urlsafe_b64decode(kwargs["json"]["message"]["raw"]), policy=policy.default
+    )
+    assert parsed.is_multipart() == bool(count)
+    assert parsed.get_body().get_content() == "Hello\n"
+    assert [
+        (part.get_filename(), part.get_payload(decode=True), part.get_content_type())
+        for part in parsed.iter_attachments()
+    ] == [(filename, raw, expected_type) for filename, raw, _, expected_type in files]
+
+
+@pytest.mark.parametrize(
+    "filename, content_base64, error",
+    [("  ", "", "filename must not be empty"), ("file.pdf", "not!base64", "Invalid base64")],
+)
+def test_gmail_create_draft_rejects_invalid_attachment(
+    services, google, filename, content_base64, error
+):
+    with pytest.raises(ToolError, match=error):
+        create_draft_with_attachments(
+            services, [{"filename": filename, "content_base64": content_base64}]
+        )
+    assert google.calls == []
+
+
+def test_gmail_create_draft_rejects_oversized_total(services, google):
+    content = base64.b64encode(b"x" * (8 * 1024 * 1024)).decode()
+    attachments = [
+        {"filename": name, "content_base64": content} for name in ("one.bin", "two.bin")
+    ]
+    with pytest.raises(ToolError, match="Total Gmail draft attachment size exceeds the 15 MiB"):
+        create_draft_with_attachments(services, attachments)
+    assert google.calls == []
+
+
 def gmail_part(part_id, filename, mime_type, **body):
     return {"partId": part_id, "filename": filename, "mimeType": mime_type, "body": body}
 
@@ -350,6 +418,48 @@ def gmail_message(google, *attachments):
 
 def read_attachment(services, part_id="1.0"):
     return call(services, "gmail_read_attachment", message_id="m1", part_id=part_id)
+
+
+@pytest.mark.parametrize(
+    "source, raw", [("inline", b"\xfb\xff"), ("inline", b""), ("remote", b"\xfb\xff")]
+)
+def test_gmail_get_attachment_returns_original_bytes(services, google, source, raw):
+    data = base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    if source == "remote":
+        body = {"attachmentId": "a/b"}
+        google.responses[("GET", "a%2Fb")] = {"data": data}
+    else:
+        body = {"data": data}
+    gmail_message(google, gmail_part("1.0", "note.pdf", "application/pdf", **body))
+    assert call(services, "gmail_get_attachment", message_id="m1", part_id="1.0") == {
+        "part_id": "1.0",
+        "filename": "note.pdf",
+        "mime_type": "application/pdf",
+        "size": len(raw),
+        "content_base64": base64.b64encode(raw).decode(),
+    }
+    assert [url.split("/")[-1] for _, url, _ in google.calls] == (
+        ["m1", "a%2Fb"] if source == "remote" else ["m1"]
+    )
+
+
+@pytest.mark.parametrize("part_id", ["missing", "0"])
+def test_gmail_get_attachment_rejects_missing_part(services, google, part_id):
+    gmail_message(google)
+    with pytest.raises(ToolError, match="No Gmail attachment with part_id"):
+        call(services, "gmail_get_attachment", message_id="m1", part_id=part_id)
+
+
+def test_gmail_get_attachment_rejects_oversized_part(services, google):
+    gmail_message(
+        google,
+        gmail_part(
+            "1.0", "large.pdf", "application/pdf", size=15 * 1024 * 1024 + 1, attachmentId="a1"
+        ),
+    )
+    with pytest.raises(ToolError, match="exceeds the 15 MiB size limit"):
+        call(services, "gmail_get_attachment", message_id="m1", part_id="1.0")
+    assert len(google.calls) == 1
 
 
 def test_gmail_attachment_details(services, google):
@@ -540,6 +650,7 @@ def test_contacts_and_calendar(services, google):
         ("gmail_search", {"query": "x"}),
         ("gmail_read", {"message_id": "x"}),
         ("gmail_read_attachment", {"message_id": "x", "part_id": "1"}),
+        ("gmail_get_attachment", {"message_id": "x", "part_id": "1"}),
         ("gmail_create_draft", {"to": "a@b.c", "subject": "s", "body": "b"}),
         ("contacts_search", {"query": "x"}),
         ("calendar_list_events", {"time_min": "2024-01-01", "time_max": "2024-01-02"}),
