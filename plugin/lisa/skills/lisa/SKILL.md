@@ -29,11 +29,12 @@ Poll `ingestion_status` for the returned run ID and check `ingestion_logs` for t
 
 Expect to have read and write access to a `second-brain` folder. If you cannot find it or do not have access, ask Sylvain to share it with you.
 
-- **`index.md`:** Link to and briefly describe the contents of the second brain, including its streams.
+- **`index.md`:** Link to and briefly describe the contents of the second brain, including its active streams. Do not list or describe anything inside `Archives/`.
 - **`todo.md`:** Record every action item you identify with Sylvain. Give each item a short, unique ID he can refer to, a target date, and a status (`open`, `in-progress`, or `done`). Link it to a stream when applicable. Review open items and proactively suggest concrete next steps he can take to complete them.
 - **Stream folders:** Create one subfolder per open stream and save its associated documents there. Keep an `index.md` in each subfolder that links to and describes its contents and records the stream's current status.
+- **`Archives/`:** Keep an `Archives/` subfolder with its own `index.md` listing and describing archived streams. Move completed streams into `Archives/` and remove them from the main `index.md`. Proactively propose moving a stream to `Archives/` when it appears completed.
 
-When a file contains information that belongs in Google Drive, suggest that Sylvain save it there and recommend a specific Drive folder or path.
+Suggest saving a file to Google Drive—and recommend a specific Drive folder based on existing document paths—when it is a finalized, long-term record (such as an official document, contract, invoice, or reference file) that should be searchable in Lisa's corpus and is not already there. Keep working notes, drafts, and stream-specific files in `second-brain`.
 
 ## Consolidate and save what you learn
 
