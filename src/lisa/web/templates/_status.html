@@ -8,9 +8,13 @@
   {% else %}
     <p>
       <span class="badge {{ run.status }}">{{ run.status }}</span>
-      {% if running %}step <strong>{{ run.step }}</strong>: {{ run.progress }}
+      {% if running %}step <strong>{{ run.step }}</strong>{% if not phase %}: {{ run.progress }}{% endif %}
       {% else %}last run finished {{ run.finished_at or "without a report" }}{% endif %}
     </p>
+    {% if running and phase %}
+      <p><strong>{{ phase.name }}</strong> <span class="elapsed">{{ phase.elapsed }}</span></p>
+      {% if phase.detail %}<p>{{ phase.detail }} <span class="elapsed">for {{ phase.idle }}</span></p>{% endif %}
+    {% endif %}
     {% if running and conversion %}
       <p>Converting files: <strong>{{ conversion.done }}/{{ conversion.total }}</strong> done</p>
       {% if conversion.active %}

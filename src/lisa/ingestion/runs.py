@@ -52,6 +52,7 @@ class Run:
             "trigger": trigger,
             "git_commit": None,
             "counts": {},
+            "phase": None,
             "conversion": None,
             "steps": [
                 {
@@ -104,8 +105,18 @@ class Run:
             self.report["progress"] = message
             self._publish()
 
+    def phase(self, name: str, detail: str = "") -> None:
+        """What the current step is busy with, when it is not converting files."""
+        with self._mutex:
+            now = utc_now_iso()
+            previous = self.report["phase"]
+            since = previous["since"] if previous and previous["name"] == name else now
+            self.report["phase"] = {"name": name, "detail": detail, "since": since, "updated": now}
+            self._publish()
+
     def start_conversions(self, total: int) -> None:
         with self._mutex:
+            self.report["phase"] = None
             self.report["conversion"] = {"total": total, "done": 0, "active": {}}
             self._publish()
 
@@ -133,7 +144,7 @@ class Run:
 
     def end_step(self, summary: str, *, failed: bool = False) -> None:
         step, self._current = self._current, None
-        self.report["conversion"] = None
+        self.report["phase"] = self.report["conversion"] = None
         if step is None:
             return
         status = "warning" if step["errors"] or step["warnings"] else "ok"

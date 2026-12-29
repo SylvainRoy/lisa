@@ -32,7 +32,12 @@ def is_transient(exc: BaseException) -> bool:
     return type(exc).__module__.split(".")[0] in {"requests", "httpx", "httpcore"}
 
 
-def with_retry[T](call: Callable[[], T], *, retries: int = RETRIES) -> T:
+def with_retry[T](
+    call: Callable[[], T],
+    *,
+    retries: int = RETRIES,
+    on_retry: Callable[[str], None] | None = None,
+) -> T:
     for attempt in range(retries - 1):
         try:
             return call()
@@ -40,6 +45,9 @@ def with_retry[T](call: Callable[[], T], *, retries: int = RETRIES) -> T:
             if not is_transient(exc):
                 raise
             delay = min(BACKOFF_MAX, BACKOFF_BASE * 2**attempt) + random.uniform(0, 1)
-            logger.warning("Transient error, retrying in %.0fs: %s", delay, exc)
+            message = f"Transient error, retrying in {delay:.0f}s: {exc}"
+            logger.warning(message)
+            if on_retry:
+                on_retry(message)
             time.sleep(delay)
     return call()

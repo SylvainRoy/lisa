@@ -68,6 +68,35 @@ def test_failures_are_attached_to_their_step(world):
     assert not any(line.startswith("extracting graph") for line in progress)
 
 
+def test_drive_listing_reports_what_it_is_doing(world, monkeypatch):
+    monkeypatch.setattr(pipeline, "SCAN_LOG_SECONDS", 0)
+    world.drive.add("a", "a.pdf", "alpha")
+    list_tree = world.drive.list_tree
+    seen = []
+
+    def observe(root_id, on_folder):
+        seen.append(runs.current_status(world.redis)["run"]["phase"]["name"])
+        on_folder(3, 2, 7, "Taxes/2025/")
+        seen.append(runs.current_status(world.redis)["run"]["phase"]["detail"])
+        return list_tree(root_id)
+
+    world.drive.list_tree = observe
+
+    report = pipeline.run_ingestion("test", world.services)
+
+    detail = "3 folders read, 2 queued, 7 files found; reading Taxes/2025/"
+    assert seen == ["Listing Google Drive", detail]
+    assert [line.split(" ", 1)[1] for line in report["log_lines"]][3:9] == [
+        "Step: markdown",
+        "Connecting to Google Drive",
+        "Listing Google Drive",
+        f"Listing Google Drive: {detail}",
+        "Listed Google Drive: 1 files in 4 folders",
+        "Comparing Drive with the local Markdown",
+    ]
+    assert report["phase"] is None
+
+
 def test_conversions_are_tracked_while_they_run(world):
     world.drive.add("a", "a.pdf", "alpha")
     world.drive.add("b", "b.pdf", "beta")

@@ -1,6 +1,7 @@
 """Read-only Google Drive access: folder walk, export and download."""
 
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -61,6 +62,7 @@ def _safe_name(name: str) -> str:
 class DriveClient:
     def __init__(self, credentials: Any = None, session: Any = None) -> None:
         self._session = session or AuthorizedSession(credentials)
+        self.on_retry: Callable[[str], None] | None = None
 
     def _get(self, url: str, *, resource: tuple[str, str] | None = None, **params: Any) -> Any:
         headers = {}
@@ -82,7 +84,7 @@ class DriveClient:
             return response
 
         try:
-            return with_retry(call)
+            return with_retry(call, on_retry=self.on_retry)
         except TransientError as exc:
             raise DriveError(str(exc)) from exc
 
@@ -118,11 +120,16 @@ class DriveClient:
             raise
         return None if meta.get("trashed") else {**meta, "name": shortcut["name"]}
 
-    def list_tree(self, root_id: str) -> list[DriveFile]:
+    def list_tree(
+        self, root_id: str, on_folder: Callable[[int, int, int, str], None] | None = None
+    ) -> list[DriveFile]:
         """Every file below `root_id`, with unique '/'-separated paths relative to it.
 
         Hidden entries and shortcuts to folders are skipped. Any API error aborts the
         walk: a partial listing would look like deleted files.
+
+        `on_folder(folders_read, folders_queued, files_found, path)` is called before
+        each folder is read.
         """
         files: list[tuple[str, dict[str, Any]]] = []
         folders = [(root_id, "")]
@@ -131,6 +138,8 @@ class DriveClient:
             folder_id, prefix = folders.pop()
             if folder_id in seen:
                 continue
+            if on_folder:
+                on_folder(len(seen), len(folders), len(files), prefix or "/")
             seen.add(folder_id)
             for item in self._children(folder_id):
                 name = _safe_name(item["name"])

@@ -450,3 +450,24 @@ def test_live_log_keeps_every_line_after_the_run(web):
     text = web.client.get("/ingestion/status").text
 
     assert "line-000" in text and "line-149" in text and "every 10s" in text
+
+
+def test_live_panel_shows_what_a_silent_phase_is_doing(web):
+    run = runs.Run(web.world.redis, "web")
+    run.step("markdown")
+    run.phase("Listing Google Drive", "4 folders read; reading <Taxes>/")
+    run.report["phase"]["since"] = "2000-01-01T00:00:00+00:00"
+    run.phase("Listing Google Drive", "5 folders read; reading <Taxes>/")
+
+    run.log("stale listing line")
+
+    text = web.client.get("/ingestion/status").text
+
+    assert re.search(r'Listing Google Drive</strong> <span class="elapsed">\d+m \d\ds<', text)
+    assert re.search(r'reading &lt;Taxes&gt;/ <span class="elapsed">for \d+s<', text)
+
+    assert "<strong>markdown</strong>: stale" not in text
+
+    run.start_conversions(1)
+    assert "Listing Google Drive</strong>" not in web.client.get("/ingestion/status").text
+    run.finish("success")

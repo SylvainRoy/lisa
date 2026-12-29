@@ -47,7 +47,9 @@ class FakeDrive:
         self.files[file_id] = (file, data)
         return file
 
-    def list_tree(self, root_id: str) -> list[DriveFile]:
+    def list_tree(self, root_id: str, on_folder=None) -> list[DriveFile]:
+        if on_folder:
+            on_folder(0, 0, 0, "/")
         return sorted((f for f, _ in self.files.values()), key=lambda f: f.rel_path)
 
     def export(self, file: DriveFile, mime: str) -> bytes:

@@ -1,5 +1,6 @@
 """Orchestration of the ingestion steps, and the dry-run check."""
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,8 @@ from lisa.ingestion.index_step import STATE_DOCS, STATE_PENDING, index_documents
 from lisa.ingestion.ontology import Ontology
 from lisa.ingestion.runs import Run
 
+SCAN_LOG_SECONDS = 10
+
 
 def _drive(config: Config) -> DriveClient:
     return DriveClient(load_credentials(config))
@@ -37,18 +40,46 @@ class Services:
     drive: Callable[[Config], DriveClient] = _drive
 
 
-def _list_drive(config: Config, services: Services) -> tuple[DriveClient, list]:
+def _announce(run: Run, phase: str) -> None:
+    run.phase(phase)
+    run.log(phase)
+
+
+def _list_drive(
+    config: Config, services: Services, run: Run | None = None
+) -> tuple[DriveClient, list]:
     folder = config.google.drive_root_folder_id
     if not folder:
         raise RuntimeError("Set [google] drive_root_folder_id in config.toml")
+    if run is None:
+        drive = services.drive(config)
+        return drive, drive.list_tree(folder)
+
+    _announce(run, "Connecting to Google Drive")
     drive = services.drive(config)
-    return drive, drive.list_tree(folder)
+    drive.on_retry = run.log
+    _announce(run, "Listing Google Drive")
+    folders, last_log = 0, time.monotonic()
+
+    def on_folder(read: int, queued: int, found: int, path: str) -> None:
+        nonlocal folders, last_log
+        folders = read + 1
+        detail = f"{read} folders read, {queued} queued, {found} files found; reading {path}"
+        run.phase("Listing Google Drive", detail)
+        if time.monotonic() - last_log >= SCAN_LOG_SECONDS:
+            run.log(f"Listing Google Drive: {detail}")
+            last_log = time.monotonic()
+
+    files = drive.list_tree(folder, on_folder)
+    run.log(f"Listed Google Drive: {len(files)} files in {folders} folders")
+    return drive, files
 
 
 def _sync_markdown(run: Run, config: Config, services: Services, repo: Path) -> tuple[str, bool]:
     """Return (summary, whether every conversion failed)."""
     git_utils.ensure_repo(repo)
-    drive, files = _list_drive(config, services)
+    drive, files = _list_drive(config, services, run)
+    _announce(run, "Comparing Drive with the local Markdown")
     plan = markdown_step.make_plan(repo, files)
     run.log(
         f"{len(files)} Drive files: {len(plan.to_convert)} to convert, "

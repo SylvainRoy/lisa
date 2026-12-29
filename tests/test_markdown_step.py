@@ -223,8 +223,13 @@ def test_drive_walk(monkeypatch):
             return Response(403, text="userRateLimitExceeded")
         return Response(200, pages[(params["q"].split("'")[1], params.get("pageToken"))])
 
-    files = DriveClient(session=Session(respond)).list_tree("root")
+    client = DriveClient(session=Session(respond))
+    retries, folders = [], []
+    client.on_retry = retries.append
+    files = client.list_tree("root", lambda *progress: folders.append(progress))
 
+    assert len(retries) == 1 and "retrying in" in retries[0] and "403" in retries[0]
+    assert folders == [(0, 0, 0, "/"), (1, 0, 1, "sub/")]
     assert [(f.rel_path, f.id) for f in files] == [
         ("Doc.gdoc", "g"),
         ("sub/x.pdf", "a"),
