@@ -12,6 +12,7 @@ import redis
 from lisa.common import redis_client
 from lisa.common.config import Config
 from lisa.common.gemini import Gemini
+from lisa.common.paths import nfc
 from lisa.ingestion.changes import pending_work, read_document, source_urls
 from lisa.ingestion.chunker import chunk_markdown
 
@@ -71,7 +72,7 @@ def index_documents(
     for number, path in enumerate(work.updated, 1):
         try:
             text, sha = read_document(repo, path)
-            url = urls.get(path, "")
+            url = urls.get(nfc(path), "")
             signature = json.dumps(
                 [
                     sha,

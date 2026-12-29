@@ -8,7 +8,6 @@ import hashlib
 import json
 import logging
 import re
-import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date, datetime
@@ -20,6 +19,7 @@ import yaml
 from lisa.common import git_utils
 from lisa.common.config import Config, markdown_dir, ontology_dir
 from lisa.common.neo4j_client import STATE_ID
+from lisa.common.paths import nfc
 from lisa.ingestion import manifest
 from lisa.ingestion.graph_step import (
     SCHEMA_STATEMENTS,
@@ -181,19 +181,21 @@ def match_documents(repo: Path, documents: list[Node]) -> dict[str, str]:
         entry.drive_id: entry.output for entry in manifest.load(repo).values() if entry.drive_id
     }
     by_path = {
-        unicodedata.normalize("NFC", path): path
+        nfc(path): path
         for path in (p.relative_to(repo).as_posix() for p in repo.rglob("*.md"))
     }
     matched: dict[str, str] = {}
     taken: set[str] = set()
     for document in documents:
         properties = document.properties
-        markdown_path = unicodedata.normalize("NFC", str(properties.get("markdown_path", "")))
+        markdown_path = nfc(str(properties.get("markdown_path", "")))
         path = (
             by_drive_id.get(_drive_id(str(properties.get("source_url", ""))))
             or by_drive_id.get(str(properties.get("source_id", "")))
             or by_path.get(markdown_path)
         )
+        if path and not (repo / path).is_file():
+            path = by_path.get(nfc(path))
         # A path identifies one Document node; further copies stay unlinked.
         if path and path not in taken and (repo / path).is_file():
             matched[document.id] = path

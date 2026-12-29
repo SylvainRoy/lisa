@@ -1,4 +1,4 @@
-"""`python -m lisa.ingestion [serve|run|check|import-graph|export-graph]`."""
+"""Command-line entry point for the ingestion service."""
 
 import argparse
 import json
@@ -38,7 +38,7 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         default="serve",
-        choices=["serve", "run", "check", "import-graph", "export-graph"],
+        choices=["serve", "run", "check", "import-graph", "export-graph", "repair-source-urls"],
     )
     parser.add_argument("file", nargs="?", default="-", help="graph YAML; - for stdin/stdout")
     parser.add_argument(
@@ -57,12 +57,14 @@ def main(argv: list[str] | None = None) -> int:
         result = pipeline.check()
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 1 if result["errors"] else 0
-    if command in ("import-graph", "export-graph"):
+    if command in ("import-graph", "export-graph", "repair-source-urls"):
         try:
             if command == "import-graph":
                 _import_graph(arguments.file, not arguments.no_mark_head)
-            else:
+            elif command == "export-graph":
                 _export_graph(arguments.file)
+            else:
+                print(json.dumps(pipeline.repair_source_urls(), indent=2))
         except Exception as exc:
             print(f"{command} failed: {exc}", file=sys.stderr)
             return 1

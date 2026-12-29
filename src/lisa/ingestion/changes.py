@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lisa.common import git_utils
+from lisa.common.paths import nfc
 from lisa.ingestion import manifest
 
 
@@ -51,4 +52,4 @@ def read_document(repo: Path, path: str) -> tuple[str, str]:
 
 def source_urls(repo: Path) -> dict[str, str]:
     """Markdown path -> link to the original document."""
-    return {e.output: e.source_url for e in manifest.load(repo).values() if e.source_url}
+    return {nfc(e.output): e.source_url for e in manifest.load(repo).values() if e.source_url}

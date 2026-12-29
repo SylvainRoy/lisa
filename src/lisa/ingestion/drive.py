@@ -1,6 +1,5 @@
 """Read-only Google Drive access: folder walk, export and download."""
 
-import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
@@ -8,6 +7,7 @@ from typing import Any
 
 from google.auth.transport.requests import AuthorizedSession
 
+from lisa.common.paths import nfc
 from lisa.common.retry import TransientError, with_retry
 
 API = "https://www.googleapis.com/drive/v3/files"
@@ -55,7 +55,7 @@ def parse_time(value: str) -> float:
 
 
 def _safe_name(name: str) -> str:
-    name = unicodedata.normalize("NFC", name).replace("/", "_").replace("\0", "_")
+    name = nfc(name).replace("/", "_").replace("\0", "_")
     return "_" if name in ("", ".", "..") else name
 
 

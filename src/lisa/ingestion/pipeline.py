@@ -13,7 +13,7 @@ from lisa.common.config import Config, load_config, markdown_dir, ontology_dir
 from lisa.common.gemini import Gemini
 from lisa.common.google_auth import load_credentials
 from lisa.common.neo4j_client import Neo4jClient
-from lisa.ingestion import markdown_step
+from lisa.ingestion import manifest, markdown_step, repair
 from lisa.ingestion.changes import pending_work
 from lisa.ingestion.document_update import DocumentUpdate, write_document
 from lisa.ingestion.drive import DriveClient
@@ -277,6 +277,29 @@ def run_ingestion(trigger: str, services: Services | None = None) -> dict[str, A
     services = services or Services()
     config = services.load_config()
     return execute_run(Run(services.redis(config), trigger), config, services)
+
+
+def repair_source_urls(services: Services | None = None) -> dict[str, int | bool]:
+    services = services or Services()
+    config = services.load_config()
+    repo = markdown_dir()
+    git_utils.ensure_repo(repo)
+    entries, normalized = manifest.normalize_on_disk(repo)
+    sources = {entry.output: entry for entry in entries.values() if entry.source_url}
+    neo4j_updated = redis_docs_updated = redis_chunks_updated = 0
+    if sources:
+        if config.ingestion.enable_neo4j:
+            with services.neo4j(config) as neo4j:
+                neo4j_updated = repair.repair_graph(neo4j, sources)
+        redis_docs_updated, redis_chunks_updated = repair.repair_index(
+            services.redis(config), sources
+        )
+    return {
+        "manifest_normalized": normalized,
+        "neo4j_updated": neo4j_updated,
+        "redis_docs_updated": redis_docs_updated,
+        "redis_chunks_updated": redis_chunks_updated,
+    }
 
 
 def check(services: Services | None = None) -> dict[str, Any]:

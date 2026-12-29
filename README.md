@@ -118,6 +118,16 @@ podman-compose restart mcp       # needed after changing mcp_bearer_token
 podman-compose exec ingestion python -m lisa.ingestion run
 ```
 
+After ingestion has finished, backfill missing Drive links from the Markdown manifest:
+
+```bash
+podman-compose exec ingestion python -m lisa.ingestion repair-source-urls
+```
+
+The repair normalizes the manifest and updates existing Redis chunks and, when enabled,
+Neo4j documents. It can be run again safely and does not rename files, generate embeddings
+or run graph extraction. Do not run it concurrently with ingestion.
+
 ## Import and export the knowledge graph
 
 `import-graph` loads a `PersonalGraph` YAML file (the format of `personal_life.yaml`) into

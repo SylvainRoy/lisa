@@ -15,6 +15,7 @@ from typing import Any
 from lisa.common.gemini import Gemini
 from lisa.common.logging_utils import utc_now_iso
 from lisa.common.neo4j_client import STATE_ID, Neo4jClient
+from lisa.common.paths import nfc
 from lisa.ingestion.changes import pending_work, read_document, source_urls
 from lisa.ingestion.index_step import doc_hash
 from lisa.ingestion.ontology import ENTITY_ID_RE, Ontology
@@ -383,7 +384,7 @@ class GraphStep:
                     continue
                 self.progress(f"extracting graph from {path}")
                 properties, nodes, relations, warnings = self._extract(path, text, sha)
-                url = urls.get(path)
+                url = urls.get(nfc(path))
                 slug = doc_hash(path)
                 properties.update(
                     id=f"life:document/{slug}",

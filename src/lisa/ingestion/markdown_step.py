@@ -3,7 +3,6 @@
 import hashlib
 import os
 import time
-import unicodedata
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
@@ -11,6 +10,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from lisa.common.gemini import Gemini
+from lisa.common.paths import nfc, path_on_disk
 from lisa.ingestion import manifest
 from lisa.ingestion.drive import DriveClient, DriveFile, parse_time
 from lisa.ingestion.export import convert, supported
@@ -41,7 +41,7 @@ class Plan:
 
     @property
     def moved(self) -> list[Item]:
-        return [i for i in self.items if i.old_path and _nfc(i.old_path) != _nfc(i.file.rel_path)]
+        return [i for i in self.items if i.old_path and nfc(i.old_path) != nfc(i.file.rel_path)]
 
     def summary(self) -> dict[str, Any]:
         converting = {i.file.rel_path for i in self.to_convert}
@@ -62,10 +62,6 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _nfc(path: str) -> str:
-    return unicodedata.normalize("NFC", path)
-
-
 def _match(files: list[DriveFile], entries: dict[str, ManifestEntry]) -> dict[str, str]:
     """Pair Drive files with manifest entries: {Drive path: entry key}.
 
@@ -79,20 +75,15 @@ def _match(files: list[DriveFile], entries: dict[str, ManifestEntry]) -> dict[st
             matches[file.rel_path] = rel
             del free[rel]
 
-    def by_path() -> dict[str, str]:
-        return {_nfc(rel): rel for rel in free}
-
-    paths = by_path()
     for file in files:
-        rel = paths.get(file.rel_path)
+        rel = nfc(file.rel_path)
         if rel in free and free[rel].drive_id == file.id:
             claim(file, rel)
     by_id = {e.drive_id: rel for rel, e in free.items() if e.drive_id}
     for file in files:
         claim(file, by_id.get(file.id))
-    paths = by_path()
     for file in files:
-        rel = paths.get(file.rel_path)
+        rel = nfc(file.rel_path)
         if rel in free and file.sha256 and free[rel].fingerprint == file.sha256:
             claim(file, rel)
     by_content: dict[str, list[str]] = {}
@@ -101,9 +92,8 @@ def _match(files: list[DriveFile], entries: dict[str, ManifestEntry]) -> dict[st
     for file in files:
         if file.rel_path not in matches and file.sha256 and by_content.get(file.sha256):
             claim(file, by_content[file.sha256].pop())
-    paths = by_path()
     for file in files:
-        claim(file, paths.get(file.rel_path))
+        claim(file, nfc(file.rel_path))
     return matches
 
 
@@ -139,7 +129,7 @@ def make_plan(repo: Path, files: list[DriveFile]) -> Plan:
             item.reason = "new"
         else:
             entry = entries[rel]
-            output = repo / entry.output
+            output = path_on_disk(repo, entry.output)
             if not output.is_file():
                 item.reason = "output-missing"
             elif not _unchanged(file, entry):
@@ -166,7 +156,7 @@ def _source_url(file: DriveFile) -> str:
 
 def _free_output(repo: Path, rel: str, taken: set[str]) -> str:
     """`dir/report.pdf` -> `dir/report.md`, never reusing another document's file."""
-    path = PurePosixPath(rel)
+    path = PurePosixPath(nfc(rel))
     candidate = path.with_suffix(".md")
     number = 1
     while str(candidate) in taken or (repo / candidate).exists():
@@ -192,7 +182,7 @@ def _relocate(repo: Path, plan: Plan, progress: Callable[[str], None]) -> None:
     taken = {e.output for e in entries.values()}
     for rel_path, entry in removed.items():
         progress(f"removing Markdown for {rel_path}")
-        output = repo / entry.output
+        output = path_on_disk(repo, entry.output)
         if entry.output not in taken and output.is_file():
             output.unlink()
             _remove_empty_parents(repo, output)
@@ -201,7 +191,7 @@ def _relocate(repo: Path, plan: Plan, progress: Callable[[str], None]) -> None:
     staged = []
     for index, (item, entry) in enumerate(moving):
         progress(f"moving Markdown for {item.old_path} to match {item.file.rel_path}")
-        source = repo / entry.output
+        source = path_on_disk(repo, entry.output)
         temp = None
         if source.is_file():
             temp = repo / f".lisa-move-{index}.tmp"
@@ -213,11 +203,11 @@ def _relocate(repo: Path, plan: Plan, progress: Callable[[str], None]) -> None:
         if temp is not None:
             (repo / entry.output).parent.mkdir(parents=True, exist_ok=True)
             os.replace(temp, repo / entry.output)
-        entries[item.file.rel_path] = entry
+        entries[nfc(item.file.rel_path)] = entry
 
     for item in plan.items:
         if item.old_path:
-            entry = entries.get(item.file.rel_path) or entries[item.old_path]
+            entry = entries.get(nfc(item.file.rel_path)) or entries[item.old_path]
             if entry.drive_id != item.file.id:
                 entry.source_url = _source_url(item.file)
 
@@ -259,12 +249,13 @@ def execute(
                 failed[file.rel_path] = str(exc)
                 progress(f"[{number}/{len(pending)}] FAILED {file.rel_path}: {exc}")
                 continue
-            previous = entries.get(file.rel_path)
+            key = nfc(file.rel_path)
+            previous = entries.get(key)
             output = previous.output if previous else _free_output(repo, file.rel_path, taken)
-            destination = repo / output
+            destination = path_on_disk(repo, output) if previous else repo / output
             destination.parent.mkdir(parents=True, exist_ok=True)
             destination.write_text(markdown, "utf-8")
-            entries[file.rel_path] = ManifestEntry(
+            entries[key] = ManifestEntry(
                 fingerprint=(
                     f"v{file.version}@{file.modified_time}"
                     if file.native or not file.sha256
