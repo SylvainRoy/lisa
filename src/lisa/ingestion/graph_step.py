@@ -23,6 +23,8 @@ MAX_PROMPT_CHARS = 200_000
 MAX_QUOTE_CHARS = 300
 MAX_KNOWN_ENTITIES = 500
 EXTRACTOR = "lisa-ingestion"
+# Properties of the source Document that the model fills.
+DOCUMENT_SLOTS = ("document_type", "authority", "document_date", "language")
 
 SYSTEM_PROMPT = """\
 You extract facts about a household from one document into a knowledge graph.
@@ -195,9 +197,8 @@ def parse_delta(
 
     document = data.get("document")
     if isinstance(document, dict) and "Document" in ontology.classes:
-        allowed = ("document_type", "authority", "document_date", "language")
         document = ontology.clean(
-            "Document", {k: document.get(k) for k in allowed}, warnings, "document"
+            "Document", {k: document.get(k) for k in DOCUMENT_SLOTS}, warnings, "document"
         )
     else:
         document = {}
@@ -329,6 +330,11 @@ class GraphStep:
         self, path: str, text: str, sha: str
     ) -> tuple[dict[str, Any], list[Node], list[Relation], list[str]]:
         system = SYSTEM_PROMPT + self.ontology.prompt()
+        if "Document" in self.ontology.classes:
+            system += (
+                '\n## The "document" object (a|b = use one of these values)\n'
+                + self.ontology.describe("Document", DOCUMENT_SLOTS)
+            )
         document: dict[str, Any] = {}
         nodes: list[Node] = []
         relations: list[Relation] = []
@@ -395,7 +401,7 @@ class GraphStep:
                 counts["warnings"] += len(warnings)
                 self.progress(
                     f"{position} extracted {len(nodes)} entities from {path}"
-                    + (f"; {len(warnings)} warnings, first: {warnings[0]}" if warnings else "")
+                    + (f"; {len(warnings)} warnings: {' | '.join(warnings)}" if warnings else "")
                 )
             except Exception as exc:
                 failed[path] = str(exc)

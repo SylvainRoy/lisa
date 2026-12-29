@@ -97,6 +97,29 @@ def test_drive_listing_reports_what_it_is_doing(world, monkeypatch):
     assert report["phase"] is None
 
 
+def test_extraction_lists_document_values_and_logs_every_warning(world):
+    world.drive.add("a", "a.pdf", "alpha")
+    prompts = []
+
+    def generate_json(system, prompt):
+        prompts.append(system)
+        document = {"document_type": "invoice", "authority": "official"}
+        return json.dumps({"document": document, "entities": []})
+
+    world.gemini.generate_json = generate_json
+
+    report = pipeline.run_ingestion("test", world.services)
+
+    assert "document_type:letter|other, authority:correspondence|unknown" in prompts[0]
+    assert any(
+        line.endswith(
+            "2 warnings: document.document_type: not a permissible value of DocumentType"
+            " | document.authority: not a permissible value of SourceAuthority"
+        )
+        for line in report["log_lines"]
+    )
+
+
 def test_conversions_are_tracked_while_they_run(world):
     world.drive.add("a", "a.pdf", "alpha")
     world.drive.add("b", "b.pdf", "beta")

@@ -66,6 +66,11 @@ class Ontology:
         many = "[]" if slot.multivalued else ""
         return f"{name}{star}:{kind}{many}"
 
+    def describe(self, cls: str, names: tuple[str, ...]) -> str:
+        """The given slots of `cls`, in the notation of `prompt`."""
+        slots = self.slots(cls)
+        return ", ".join(self._describe_slot(n, slots[n]) for n in names if n in slots)
+
     def prompt(self) -> str:
         """One line per class; `*` required, `[]` list, `->X` id of an X."""
         entities, values = [], []
