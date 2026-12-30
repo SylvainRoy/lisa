@@ -47,15 +47,30 @@ Poll `ingestion_status` for the returned run ID and check `ingestion_logs` for t
 
 Expect to have read and write access to a `second-brain` folder. If you cannot find it or do not have access, ask Sylvain to share it with you.
 
-- **`index.md`:** Link to and briefly describe the contents of the second brain, including its active streams. Do not list or describe anything inside `Archives/`.
-- **`todo.md`:** Record every action item you identify with Sylvain. Give each item a short, unique ID he can refer to, a target date, and a status (`open`, `in-progress`, or `done`). Link it to a stream when applicable. Review open items and proactively suggest concrete next steps he can take to complete them.
-- **Stream folders:** Create one subfolder per open stream and save its associated documents there. Keep an `index.md` in each subfolder that links to and describes its contents and records the stream's current status.
-- **`Archives/`:** Keep an `Archives/` subfolder with its own `index.md` listing and describing archived streams. Move completed streams into `Archives/` and remove them from the main `index.md`. Proactively propose moving a stream to `Archives/` when it appears completed.
+Use **project** throughout. Treat “stream” only as an alias for “project” when Sylvain uses it.
 
-Suggest saving a file to Google Drive—and recommend a specific Drive folder based on existing document paths—when it is a finalized, long-term record (such as an official document, contract, invoice, or reference file) that should be searchable in Lisa's corpus and is not already there. Keep working notes, drafts, and stream-specific files in `second-brain`.
+- **`index.md`:** Link to and briefly describe the contents of the second brain, including its active projects. Do not list archived projects here.
+- **`todo.md`:** Record every action item you identify with Sylvain. Give each item a short, unique ID he can refer to, a target date, and a status (`open`, `in-progress`, or `done`). Link it to a project when applicable. Review open items and proactively suggest concrete next steps he can take to complete them.
+- **Project folders:** Create one subfolder per open project and save its associated documents there. Keep an `index.md` in each subfolder that links to and describes its contents and records the project's current status.
+
+Suggest saving a file to Google Drive—and recommend a specific Drive folder based on existing document paths—when it is a finalized, long-term record (such as an official document, contract, invoice, or reference file) that should be searchable in Lisa's corpus and is not already there. Keep working notes, drafts, and files for active projects in `second-brain`.
+
+### Archive a project
+
+When Sylvain asks to archive a project:
+
+1. Create a new `readme.md` describing the project inside its directory.
+2. Move the entire project directory to `1- Documents/<current year>` in Google Drive. Create
+   `1- Documents` and its year subfolder if they do not exist. Rename the directory to
+   `YYYYMMDD_<project name>`, using the date of archiving. If the project is already on Drive,
+   move and rename the folder there. If it is local, upload the entire directory and verify
+   that the transfer succeeded before removing the local copy.
+3. Update `index-archives.md` in the second brain (create it if missing) with an entry for
+   the archived project that links to its Drive folder.
+4. Remove all references to the archived project from the second brain's `index.md`.
 
 ## Consolidate and save what you learn
 
 In every session, identify durable new facts, decisions, preferences, or corrections worth keeping. Before wrapping up, save them to Lisa's knowledge graph with `query_graph` after checking `get_ontology` and the existing records. Update the existing entity when possible; use `MERGE` with the ontology's stable IDs for new entities. Record document provenance with `SUPPORTED_BY` when available, and do not present guesses as verified facts. Do not store credentials or copy entire messages into the graph.
 
-Use the graph for durable knowledge and the second brain for stream documents and actions. If nothing durable was learned, do not create a record. If the graph is unavailable or the ontology cannot represent what you learned, tell Sylvain what you could not save.
+Use the graph for durable knowledge and the second brain for project documents and actions. If nothing durable was learned, do not create a record. If the graph is unavailable or the ontology cannot represent what you learned, tell Sylvain what you could not save.
