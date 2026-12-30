@@ -128,8 +128,9 @@ if the web UI address changes.
 
 A non-loopback bind publishes all five ports beyond localhost. The web UI has no login.
 Keep these ports on a trusted private network or behind appropriate access controls; don't
-publish them directly to the internet. Enable an MCP bearer token for non-local clients and
-use TLS where traffic leaves a trusted network.
+publish them directly to the internet. An MCP bearer token is strongly advised unless the
+client and server are on the same machine and MCP is reachable only over loopback.
+Use TLS where traffic leaves a trusted network.
 
 ## Commands
 

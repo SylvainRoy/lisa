@@ -7,9 +7,11 @@ and replace the endpoint with your reachable Lisa URL; the bundled plugin uses t
 
 ## 1. Decide whether to use a bearer token
 
-**A bearer token is optional when Lisa and the AI assistant session both run on your machine
-and the MCP endpoint stays on loopback.** Without one, any program on that machine can use
-Lisa's tools. We recommend setting a token, and you should not expose the endpoint without one.
+- **Same machine, loopback only (`127.0.0.1`): No bearer token is needed.** The AI client and
+  the MCP server must both run on that machine, and the server must be reachable only over
+  loopback. Without a token, other programs on the same machine can also use Lisa's tools.
+- **Anything else: A bearer token is strongly advised.** This includes binding to a non-loopback
+  IP, connecting over a private network, and using a remote or cloud client.
 
 If you choose not to use a token, leave `mcp_bearer_token` empty and follow the MCP-only commands
 below without the `--header` or `-H` option, or without the `headers` property in the VS Code command.
