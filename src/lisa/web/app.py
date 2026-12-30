@@ -66,18 +66,23 @@ def create_app(services: Services | None = None) -> FastAPI:
     def page(request: Request, name: str, status_code: int = 200, **context: Any) -> HTMLResponse:
         return templates.TemplateResponse(request, name, context, status_code=status_code)
 
-    def configured_host() -> str | None:
+    def configured_hosts() -> set[str]:
         try:
-            return urlsplit(services.load_config().urls.web_ui_url).hostname
+            return services.load_config().network_hosts()
         except Exception:
-            return None  # an unreadable file is reported by the pages
+            return set()  # an unreadable file is reported by the pages
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
         # The UI has no login: refuse DNS rebinding and requests forged by other sites.
         host = request.headers.get("host", "")
-        name = urlsplit(f"//{host}").hostname
-        if name not in LOCAL_HOSTS and name != await run_in_threadpool(configured_host):
+        try:
+            name = urlsplit(f"//{host}").hostname
+        except ValueError:
+            name = None
+        if not name or (
+            name not in LOCAL_HOSTS and name not in await run_in_threadpool(configured_hosts)
+        ):
             return HTMLResponse("Unknown host name", status_code=421)
         if request.method not in SAFE_METHODS:
             origin = request.headers.get("origin")

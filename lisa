@@ -51,9 +51,65 @@ export LISA_DATA_DIR
 LISA_DATA_DIR="$(resolve_path "${LISA_DATA_DIR:-$repo_dir/lisa-data}")"
 cd "$repo_dir"
 
-compose() {
-    podman-compose "$@"
+network_options() {
+    local config="$LISA_DATA_DIR/config/config.toml"
+    [ -f "$config" ] || return 0
+    LC_ALL=C awk '
+        function trim(s) { sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s); return s }
+        /^[[:space:]]*\[/ {
+            network = $0 ~ /^[[:space:]]*\[[[:space:]]*network[[:space:]]*\][[:space:]]*(#.*)?$/
+            next
+        }
+        network {
+            sub(/#.*/, "")
+            separator = index($0, "=")
+            if (!separator) next
+            key = trim(substr($0, 1, separator - 1))
+            value = trim(substr($0, separator + 1))
+            if (key == "bind_ip") {
+                quote = substr(value, 1, 1)
+                if ((quote != "\"" && quote != sprintf("%c", 39)) ||
+                    substr(value, length(value)) != quote) exit 1
+                value = substr(value, 2, length(value) - 2)
+                if (value !~ /^[0-9a-fA-F:.]+$/) exit 1
+            } else if (key ~ /^(mcp_port|web_port|redis_ui_port|neo4j_http_port|neo4j_bolt_port)$/) {
+                if (value !~ /^\+?[1-9][0-9]*(_[0-9]+)*$/) exit 1
+                gsub(/[+_]/, "", value)
+                if (value + 0 > 65535) exit 1
+            } else next
+            print "LISA_" toupper(key) "=" value
+        }
+    ' "$config"
 }
+
+load_network() {
+    local options key value
+    if ! options="$(network_options)"; then
+        echo "Invalid [network] value in $LISA_DATA_DIR/config/config.toml." >&2
+        return 1
+    fi
+    while IFS='=' read -r key value; do
+        [ -n "$key" ] || continue
+        export "$key=${!key:-$value}"
+    done <<< "$options"
+    export LISA_BIND_IP="${LISA_BIND_IP:-127.0.0.1}"
+    export LISA_MCP_PORT="${LISA_MCP_PORT:-8000}"
+    export LISA_WEB_PORT="${LISA_WEB_PORT:-8080}"
+    export LISA_REDIS_UI_PORT="${LISA_REDIS_UI_PORT:-8001}"
+    export LISA_NEO4J_HTTP_PORT="${LISA_NEO4J_HTTP_PORT:-7474}"
+    export LISA_NEO4J_BOLT_PORT="${LISA_NEO4J_BOLT_PORT:-7687}"
+    case "$LISA_BIND_IP" in
+        \[*\]) ;;
+        *:*) LISA_BIND_IP="[$LISA_BIND_IP]" ;;
+    esac
+}
+
+compose() (
+    if [ "$1" = up ]; then
+        load_network || return 1
+    fi
+    podman-compose "$@"
+)
 
 # A path given on the command line, relative to where ./lisa was called from.
 user_path() {
@@ -215,16 +271,25 @@ archive_state() (
 
 case "${1:-}" in
     start)
+        load_network
         mkdir -p "$LISA_DATA_DIR"/{config,redis,neo4j/data,neo4j/logs,markdown,ontology}
         chmod 700 "$LISA_DATA_DIR/config"
         compose up -d --build
-        cat <<'EOF'
+        host="$LISA_BIND_IP"
+        case "$host" in
+            0.0.0.0) host=127.0.0.1 ;;
+            '[::]') host='[::1]' ;;
+        esac
+        cat <<EOF
 
 Lisa is starting; the services can take a minute to answer (check with ./lisa status).
 
-  Web UI          http://127.0.0.1:8080
-  Neo4j Browser   http://127.0.0.1:7474
-  RedisInsight    http://127.0.0.1:8001
+  Bind IP         $LISA_BIND_IP
+  Web UI          http://$host:$LISA_WEB_PORT
+  MCP server      http://$host:$LISA_MCP_PORT/mcp
+  Neo4j Browser   http://$host:$LISA_NEO4J_HTTP_PORT
+  Neo4j Bolt      bolt://$host:$LISA_NEO4J_BOLT_PORT
+  RedisInsight    http://$host:$LISA_REDIS_UI_PORT
 
 To connect an AI assistant, see plugin/lisa/README.md.
 EOF

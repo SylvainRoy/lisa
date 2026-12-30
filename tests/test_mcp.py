@@ -1194,3 +1194,31 @@ def test_http_endpoint(world, services, token, host, header, status):
         headers["Authorization"] = header
     with TestClient(create_app(services)) as client:
         assert client.post("/mcp", json=INITIALIZE, headers=headers).status_code == status
+
+
+@pytest.mark.parametrize(
+    ("bind_ip", "host"),
+    [
+        ("192.0.2.10", "192.0.2.10:18000"),
+        ("2001:db8::2", "[2001:db8::2]:18000"),
+        ("0.0.0.0", "lisa.example:18000"),
+        ("::", "lisa.example:18000"),
+    ],
+)
+def test_network_hosts_keep_mcp_host_and_origin_protection(world, services, bind_ip, host):
+    world.config.network.bind_ip = bind_ip
+    world.config.urls.web_ui_url = "https://lisa.example"
+    headers = {"Accept": "application/json, text/event-stream", "Host": host}
+    with TestClient(create_app(services)) as client:
+        assert client.post("/mcp", json=INITIALIZE, headers=headers).status_code == 200
+        bad_origin = {**headers, "Origin": "https://evil.example"}
+        assert client.post("/mcp", json=INITIALIZE, headers=bad_origin).status_code == 403
+        bad_host = {**headers, "Host": "evil.example:18000"}
+        assert client.post("/mcp", json=INITIALIZE, headers=bad_host).status_code == 421
+
+
+def test_environment_bind_override_is_allowed(world, services, monkeypatch):
+    monkeypatch.setenv("LISA_BIND_IP", "[2001:db8::5]")
+    headers = {"Accept": "application/json, text/event-stream", "Host": "[2001:db8::5]:8000"}
+    with TestClient(create_app(services)) as client:
+        assert client.post("/mcp", json=INITIALIZE, headers=headers).status_code == 200

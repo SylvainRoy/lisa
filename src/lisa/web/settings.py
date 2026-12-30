@@ -46,7 +46,10 @@ def form_fields(config: Config) -> list[tuple[str, list[dict[str, Any]]]]:
                     "value": "" if name in SECRETS else value,
                     "is_set": bool(value),
                     "clearable": name in SECRETS - NOT_CLEARABLE and bool(value),
-                    "help": HELP.get(name, ""),
+                    "help": (
+                        "Restart Lisa with ./lisa stop and ./lisa start after changes."
+                        if section.name == "network" else HELP.get(name, "")
+                    ),
                 }
             )
         sections.append((section.name, items))
@@ -86,7 +89,7 @@ def apply_form(config: Config, form: Mapping[str, str]) -> tuple[Config, list[st
 
 
 def _validate(config: Config) -> list[str]:
-    errors = []
+    errors = config.network.errors()
     if not _PASSWORD_RE.fullmatch(config.security.db_password):
         errors.append(
             "security.db_password needs at least 8 letters, digits, dots, dashes or underscores"

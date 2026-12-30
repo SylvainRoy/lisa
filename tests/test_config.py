@@ -5,7 +5,7 @@ import pytest
 import tomlkit
 
 from lisa.common import config as config_module
-from lisa.common.config import config_path, load_config, save_config
+from lisa.common.config import NetworkConfig, config_path, load_config, save_config
 
 
 @pytest.fixture(autouse=True)
@@ -23,6 +23,7 @@ def test_first_load_generates_file_with_password(data_dir):
     assert config.models.ocr_model == "gemini-3.5-flash-lite"
     assert config.ingestion.enable_neo4j is True
     assert config.urls.web_ui_url == "http://127.0.0.1:8080"
+    assert config.network == NetworkConfig("127.0.0.1", 8000, 8080, 8001, 7474, 7687)
     assert stat.S_IMODE(config_path().stat().st_mode) == 0o600
     assert [p.name for p in config_path().parent.iterdir()] == ["config.toml"]
     # The compose entrypoints extract the password with this pattern.
@@ -46,6 +47,7 @@ def test_save_round_trip_keeps_comments_and_unknown_keys():
     config_path().write_text(config_path().read_text() + "\n[custom]\nkeep = 1 # mine\n")
     config.google.gemini_api_key = 'key with "quotes"'
     config.ingestion.chunk_size = 500
+    config.network = NetworkConfig("192.0.2.10", 18000, 18080, 18001, 17474, 17687)
 
     save_config(config)
 
@@ -63,6 +65,7 @@ def test_partial_file_gets_defaults_and_a_persisted_password():
 
     assert config.google.drive_root_folder_id == "abc"
     assert config.ingestion.ontology_file == "personal_life.yaml"
+    assert config.network == NetworkConfig()
     stored = tomlkit.parse(config_path().read_text()).unwrap()
     assert stored["security"]["db_password"] == config.security.db_password != ""
 
@@ -82,3 +85,14 @@ def test_removed_git_settings_are_ignored():
     )
 
     assert load_config().ingestion.chunk_size == 900
+
+
+@pytest.mark.parametrize(
+    ("setting", "name"), [('bind_ip = "example.com"', "bind_ip"), ("mcp_port = 65536", "mcp_port")]
+)
+def test_invalid_network_values_are_rejected(setting, name):
+    config_path().parent.mkdir(parents=True)
+    config_path().write_text(f"[network]\n{setting}\n")
+
+    with pytest.raises(ValueError, match=rf"network\.{name}"):
+        load_config()

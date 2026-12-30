@@ -49,6 +49,10 @@ case "$*" in
         ;;
     down) rm -f "$SERVICE_STATE" ;;
     'up -d') echo running > "$SERVICE_STATE" ;;
+    'up -d --build')
+        printf '%s\n' "$LISA_BIND_IP" "$LISA_MCP_PORT" "$LISA_WEB_PORT" "$LISA_REDIS_UI_PORT" \
+            "$LISA_NEO4J_HTTP_PORT" "$LISA_NEO4J_BOLT_PORT" >> "$COMPOSE_LOG"
+        ;;
     *) exit 2 ;;
 esac
 """,
@@ -298,6 +302,51 @@ def test_archive_failure_cleans_staging_and_restarts_services(cli, monkeypatch, 
     assert not list(data.parent.glob("lisa-data.import.*"))
     assert log.read_text().splitlines() == ["ps -q", "down", "up -d"]
     assert services.read_text() == "running\n"
+
+
+def test_start_uses_default_network(cli):
+    run, _, _, _, log = cli
+    result = run("start")
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().splitlines() == [
+        "up -d --build", "127.0.0.1", "8000", "8080", "8001", "7474", "7687",
+    ]
+    assert "http://127.0.0.1:8000/mcp" in result.stdout
+
+
+def test_start_reads_network_and_respects_env_overrides(cli, monkeypatch):
+    run, data, _, _, log = cli
+    (data / "config").mkdir(parents=True)
+    (data / "config/config.toml").write_text(
+        "[ network ] # LAN\n"
+        "bind_ip = '2001:db8::2'\n"
+        "mcp_port = 18_000 # custom\n"
+        "web_port = +18080\n"
+        "redis_ui_port = 18001\n"
+        "neo4j_http_port = 17474\n"
+        "neo4j_bolt_port = 17687\n"
+        "[other]\n"
+        "mcp_port = 9\n"
+    )
+    monkeypatch.setenv("LISA_MCP_PORT", "28000")
+    result = run("start")
+    assert result.returncode == 0, result.stderr
+    assert log.read_text().splitlines() == [
+        "up -d --build", "[2001:db8::2]", "28000", "18080", "18001", "17474", "17687",
+    ]
+    assert "http://[2001:db8::2]:28000/mcp" in result.stdout
+    assert "http://[2001:db8::2]:18080" in result.stdout
+
+
+def test_invalid_network_blocks_start_but_not_stop(cli):
+    run, data, _, _, log = cli
+    (data / "config").mkdir(parents=True)
+    (data / "config/config.toml").write_text("[network]\nmcp_port = 70000\n")
+    result = run("start")
+    assert result.returncode != 0
+    assert "Invalid [network] value" in result.stderr
+    assert not log.exists()
+    assert run("stop").returncode == 0
 
 
 def test_import_rolls_back_if_replacement_fails(cli, monkeypatch):

@@ -8,14 +8,19 @@ from lisa.mcp_server.server import create_server
 from lisa.mcp_server.services import Services
 
 PORT = 8000
-# The port is only published on the loopback interface; checking Host and Origin
-# stops web pages from reaching it through DNS rebinding.
-ALLOWED_HOSTS = ["127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*", "mcp:*"]
+ALLOWED_HOSTS = [
+    "127.0.0.1", "127.0.0.1:*", "localhost", "localhost:*", "[::1]", "[::1]:*", "mcp:*",
+]
 
 
 def create_app(services: Services | None = None) -> Starlette:
+    services = services or Services()
+    hosts = ALLOWED_HOSTS.copy()
+    for name in sorted(services.load_config().network_hosts()):
+        host = f"[{name}]" if ":" in name else name
+        hosts.extend((host, f"{host}:*"))
     return create_server(services).http_app(
-        path="/mcp", host_origin_protection=True, allowed_hosts=ALLOWED_HOSTS
+        path="/mcp", host_origin_protection=True, allowed_hosts=hosts
     )
 
 

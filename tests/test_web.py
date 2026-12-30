@@ -178,6 +178,10 @@ def test_secrets_can_be_removed_and_checkboxes_unticked(web):
         ("security.db_password", "with space/slash"),
         ("ingestion.ontology_file", "../config/google_token.json"),
         ("models.ocr_model", ""),
+        ("network.bind_ip", "example.com"),
+        ("network.web_port", "0"),
+        ("network.mcp_port", "65536"),
+        ("network.redis_ui_port", "many"),
     ],
 )
 def test_invalid_values_are_not_saved(web, name, value):
@@ -203,6 +207,29 @@ def test_forged_posts_are_refused(web, headers):
 def test_unknown_host_is_refused(web):
     assert web.client.get("/config", headers={"host": "evil.example"}).status_code == 421
     assert web.client.get("/", headers={"host": "localhost:8080"}).status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("bind_ip", "allowed_host"),
+    [("192.0.2.10", "192.0.2.10:18080"), ("2001:db8::2", "[2001:db8::2]:18080"),
+     ("0.0.0.0", "lisa.example:18080"), ("::", "lisa.example:18080")],
+)
+def test_network_settings_and_host_guard(web, bind_ip, allowed_host):
+    data = form(**{
+        "network.bind_ip": bind_ip,
+        "network.web_port": "18080",
+        "urls.web_ui_url": "http://lisa.example:18080",
+    })
+    response = web.client.post("/config", data=data, headers=ORIGIN)
+    assert response.status_code == 200
+    assert load_config().network.bind_ip == bind_ip
+    assert load_config().network.web_port == 18080
+    assert "Restart Lisa" in response.text
+    assert web.client.get("/", headers={"host": allowed_host}).status_code == 200
+    assert web.client.get("/", headers={"host": "evil.example:18080"}).status_code == 421
+    assert web.client.post(
+        "/config", data=data, headers={"host": allowed_host, "origin": "http://evil.example"}
+    ).status_code == 403
 
 
 def test_broken_configuration_file_is_reported(web):
@@ -234,6 +261,7 @@ def test_configuration_sections_use_consistent_card_headings(web):
         "Models",
         "Ingestion",
         "URLs",
+        "Network",
     ]
 
 

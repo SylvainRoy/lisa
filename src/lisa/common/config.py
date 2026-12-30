@@ -4,7 +4,9 @@ import os
 import secrets
 import tempfile
 from dataclasses import asdict, dataclass, field, fields
+from ipaddress import ip_address
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import tomlkit
 
@@ -58,12 +60,46 @@ class UrlsConfig:
 
 
 @dataclass
+class NetworkConfig:
+    bind_ip: str = "127.0.0.1"
+    mcp_port: int = 8000
+    web_port: int = 8080
+    redis_ui_port: int = 8001
+    neo4j_http_port: int = 7474
+    neo4j_bolt_port: int = 7687
+
+    def errors(self) -> list[str]:
+        errors = []
+        try:
+            ip_address(self.bind_ip)
+            if "%" in self.bind_ip:
+                raise ValueError
+        except ValueError:
+            errors.append("network.bind_ip must be an IPv4 or IPv6 address")
+        for item in fields(self):
+            if item.name != "bind_ip" and not 1 <= getattr(self, item.name) <= 65535:
+                errors.append(f"network.{item.name} must be between 1 and 65535")
+        return errors
+
+
+@dataclass
 class Config:
     security: SecurityConfig = field(default_factory=SecurityConfig)
     google: GoogleConfig = field(default_factory=GoogleConfig)
     models: ModelsConfig = field(default_factory=ModelsConfig)
     ingestion: IngestionConfig = field(default_factory=IngestionConfig)
     urls: UrlsConfig = field(default_factory=UrlsConfig)
+    network: NetworkConfig = field(default_factory=NetworkConfig)
+
+    def network_hosts(self) -> set[str]:
+        hosts = set()
+        bind_ip = (os.getenv("LISA_BIND_IP") or self.network.bind_ip).strip("[]")
+        ip = ip_address(bind_ip)
+        if not ip.is_unspecified:
+            hosts.update((bind_ip.lower(), str(ip)))
+        if hostname := urlsplit(self.urls.web_ui_url).hostname:
+            hosts.add(hostname)
+        return hosts
 
 
 def data_dir() -> Path:
@@ -140,6 +176,8 @@ def _parse(document: tomlkit.TOMLDocument) -> Config:
                     f"[{section_field.name}] {item.name} must be of type {expected.__name__}"
                 )
             setattr(section, item.name, value)
+    if errors := config.network.errors():
+        raise ValueError("; ".join(errors))
     for name in ("ocr_model", "extraction_model"):
         if getattr(config.models, name) in RETIRED_MODELS:
             setattr(config.models, name, getattr(ModelsConfig(), name))

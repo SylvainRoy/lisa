@@ -1,7 +1,9 @@
 # Connect an AI assistant to Lisa
 
-Start Lisa first (see the [quickstart](../../README.md#quickstart)). Its MCP endpoint is
-`http://127.0.0.1:8000/mcp` and uses Streamable HTTP.
+Start Lisa first (see the [quickstart](../../README.md#quickstart)). The default MCP endpoint is
+`http://127.0.0.1:8000/mcp` and uses Streamable HTTP. If you changed the
+[network settings](../../README.md#network-configuration), use the MCP-only command for your client
+and replace the endpoint with your reachable Lisa URL; the bundled plugin uses the default.
 
 ## 1. Decide whether to use a bearer token
 
@@ -23,7 +25,7 @@ If you choose to use one:
 
 2. Save the value as `mcp_bearer_token` under `[security]` in
    `$LISA_DATA_DIR/config/config.toml` (default: `./lisa-data/config/config.toml`), or set it
-   in the [web configuration](http://127.0.0.1:8080/config). Run `./lisa stop` and
+   on the web UI's `/config` page. Run `./lisa stop` and
    `./lisa start` to apply the change.
 3. In Bash, enter the same token when prompted and export it as `LISA_MCP_TOKEN`.
    This keeps the value out of shell history.

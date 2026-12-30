@@ -16,7 +16,7 @@ services:
       - ${LISA_DATA_DIR:-./lisa-data}/redis:/data:z
       - ${LISA_DATA_DIR:-./lisa-data}/config:/lisa-config:ro,z
     ports:
-      - "127.0.0.1:8001:8001"
+      - "${LISA_BIND_IP:-127.0.0.1}:${LISA_REDIS_UI_PORT:-8001}:8001"
     restart: unless-stopped
 
   neo4j:
@@ -34,8 +34,8 @@ services:
       - ${LISA_DATA_DIR:-./lisa-data}/neo4j/logs:/logs:z
       - ${LISA_DATA_DIR:-./lisa-data}/config:/lisa-config:ro,z
     ports:
-      - "127.0.0.1:7474:7474"
-      - "127.0.0.1:7687:7687"
+      - "${LISA_BIND_IP:-127.0.0.1}:${LISA_NEO4J_HTTP_PORT:-7474}:7474"
+      - "${LISA_BIND_IP:-127.0.0.1}:${LISA_NEO4J_BOLT_PORT:-7687}:7687"
     restart: unless-stopped
 
   ingestion:
@@ -61,6 +61,7 @@ services:
       dockerfile: containers/Containerfile.mcp
     image: localhost/lisa-mcp:latest
     environment:
+      LISA_BIND_IP: "${LISA_BIND_IP:-}"
       LISA_REDIS_URL: redis://redis:6379
       LISA_NEO4J_URI: bolt://neo4j:7687
       LISA_INGESTION_URL: http://ingestion:8081
@@ -69,7 +70,7 @@ services:
       - ${LISA_DATA_DIR:-./lisa-data}/markdown:/data/markdown:ro,z
       - ${LISA_DATA_DIR:-./lisa-data}/ontology:/data/ontology:ro,z
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${LISA_BIND_IP:-127.0.0.1}:${LISA_MCP_PORT:-8000}:8000"
     depends_on:
       - redis
       - neo4j
@@ -81,6 +82,7 @@ services:
       dockerfile: containers/Containerfile.web
     image: localhost/lisa-web:latest
     environment:
+      LISA_BIND_IP: "${LISA_BIND_IP:-}"
       LISA_REDIS_URL: redis://redis:6379
       LISA_NEO4J_URI: bolt://neo4j:7687
       LISA_INGESTION_URL: http://ingestion:8081
@@ -89,7 +91,7 @@ services:
       - ${LISA_DATA_DIR:-./lisa-data}/markdown:/data/markdown:ro,z
       - ${LISA_DATA_DIR:-./lisa-data}/ontology:/data/ontology:ro,z
     ports:
-      - "127.0.0.1:8080:8080"
+      - "${LISA_BIND_IP:-127.0.0.1}:${LISA_WEB_PORT:-8080}:8080"
     depends_on:
       - redis
       - neo4j

@@ -16,7 +16,7 @@ AI agents ──MCP──► mcp ──► Redis, Neo4j, documents, Gmail, Calen
 Browser ─────────► web ──► configuration, Google login, ingestion, MCP logs
 ```
 
-| Service | Role | Address on the host |
+| Service | Role | Default address on the host |
 |---|---|---|
 | `web` | Management UI | <http://127.0.0.1:8080> |
 | `mcp` | MCP server (Streamable HTTP) | <http://127.0.0.1:8000/mcp> |
@@ -95,6 +95,41 @@ files that match nothing, then commit the deletion.
 
 `index` and `graph` list every document before the first run: each one is then embedded and
 analysed with Gemini, which takes time and is billed.
+
+## Network configuration
+
+By default, Lisa publishes its services only on `127.0.0.1`. Change the host-side IP address
+and ports in the **Network** section of the web configuration or in
+`$LISA_DATA_DIR/config/config.toml`. For a new installation the file is created on first start.
+The defaults are:
+
+```toml
+[network]
+bind_ip = "127.0.0.1"
+mcp_port = 8000
+web_port = 8080
+redis_ui_port = 8001
+neo4j_http_port = 7474
+neo4j_bolt_port = 7687
+```
+
+Use a local interface's IPv4 or IPv6 address, without brackets, and decimal port numbers.
+After changing the values, run `./lisa stop` and `./lisa start`. The launcher applies the
+settings to the published ports; internal container ports stay the same. When using
+`podman-compose` directly, either keep the defaults or supply `LISA_BIND_IP` and the
+corresponding `LISA_*_PORT` environment variables (bracket an IPv6 address for Compose).
+Nonempty environment variables override the file when using `./lisa`.
+
+Update the **URLs** settings to match where your browser actually reaches the web UI,
+Neo4j Browser, and RedisInsight. For a DNS name or a wildcard bind address (`0.0.0.0`
+or `::`), set `urls.web_ui_url` to the address clients will use; the web UI and MCP
+allow its hostname, not arbitrary Host headers. Update the Google OAuth redirect URI
+if the web UI address changes.
+
+A non-loopback bind publishes all five ports beyond localhost. The web UI has no login.
+Keep these ports on a trusted private network or behind appropriate access controls; don't
+publish them directly to the internet. Enable an MCP bearer token for non-local clients and
+use TLS where traffic leaves a trusted network.
 
 ## Commands
 
