@@ -115,35 +115,20 @@ def test_dashboard(web):
     assert 'href="http://127.0.0.1:7474"' in text and 'href="http://127.0.0.1:8001"' in text
 
 
-def test_dashboard_explains_how_to_connect_mcp_clients(web):
-    text = web.client.get("/").text
+@pytest.mark.parametrize("token_set", [True, False])
+def test_dashboard_links_to_the_mcp_integration_guide(web, token_set):
+    if not token_set:
+        config_path().write_text(config_path().read_text().replace("bearer-secret", ""))
 
-    assert 'id="mcp"' in text and "http://127.0.0.1:8000/mcp" in text
-    recommended = text.index("Recommended: use the Lisa plugin")
-    manual = text.index("Manual MCP setup")
-    assert text.index('id="mcp"') < recommended < manual
-    assert "<details>\n    <summary>Manual MCP setup (fallback)</summary>" in text
-    guide = text[recommended:manual]
-    for client in ("Devin Desktop", "Claude Code", "Claude Cowork", "Google Antigravity"):
-        assert client in guide
-    assert "<code>plugin/lisa/</code>" in guide
+    response = web.client.get("/")
+    assert response.status_code == 200
+    text = response.text
+    assert 'id="mcp"' in text
+    guide = text.split('id="mcp"', 1)[1].split("</section>", 1)[0]
     assert 'href="https://github.com/SylvainRoy/lisa/blob/main/plugin/lisa/README.md"' in guide
-    assert "Lisa plugin setup instructions" in guide
-    assert "http://127.0.0.1:8000/mcp" not in guide
-    assert "http://127.0.0.1:8000/mcp" in text[manual:]
-    assert "Bearer &lt;your mcp_bearer_token&gt;" in text
+    assert "Lisa integration guide" in guide
+    assert "openssl" not in guide and "Manual MCP setup" not in guide
     assert "bearer-secret" not in text
-    for client in ("Devin", "Claude", "Copilot"):
-        assert client in text
-
-
-def test_mcp_guide_without_a_token(web):
-    config_path().write_text(config_path().read_text().replace("bearer-secret", ""))
-
-    text = web.client.get("/").text
-
-    assert "no token" in text and "set one before opening a tunnel" in text
-    assert '"headers"' not in text and '--header "' not in text
 
 
 def test_dashboard_with_databases_down(web):

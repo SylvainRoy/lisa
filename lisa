@@ -226,11 +226,7 @@ Lisa is starting; the services can take a minute to answer (check with ./lisa st
   Neo4j Browser   http://127.0.0.1:7474
   RedisInsight    http://127.0.0.1:8001
 
-Connect an AI assistant to http://127.0.0.1:8000/mcp (Streamable HTTP):
-  README.md              Bearer token, plugin, and MCP-only setup by assistant
-  plugin/lisa/README.md  Recommended plugin setup (Lisa skill and MCP settings)
-
-The web dashboard also has a connection guide: http://127.0.0.1:8080/#mcp
+To connect an AI assistant, see plugin/lisa/README.md.
 EOF
         ;;
     stop)

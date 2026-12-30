@@ -27,7 +27,6 @@ HERE = Path(__file__).parent
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1"}
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 MAX_LISTED = 200
-MCP_URL = "http://127.0.0.1:8000/mcp"
 
 logger = logging.getLogger("lisa.web")
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -142,8 +141,6 @@ def create_app(services: Services | None = None) -> FastAPI:
             neo4j=attempt(graph_commit),
             google=google_status(config),
             urls=config.urls,
-            mcp_url=MCP_URL,
-            token_set=bool(config.security.mcp_bearer_token),
         )
 
     # Ingestion

@@ -1,68 +1,117 @@
-# Lisa plugin
+# Connect an AI assistant to Lisa
 
-This directory bundles the Lisa skill and client connection settings. It does not start the server.
-Start Lisa separately (see the [repository quickstart](../../README.md#quickstart)). The plugin
-connects to `http://127.0.0.1:8000/mcp`.
+Start Lisa first (see the [quickstart](../../README.md#quickstart)). Its MCP endpoint is
+`http://127.0.0.1:8000/mcp` and uses Streamable HTTP.
 
-## Generate and configure a bearer token
+## 1. Decide whether to use a bearer token
+
+**A bearer token is optional when Lisa and the AI assistant session both run on your machine
+and the MCP endpoint stays on loopback.** Without one, any program on that machine can use
+Lisa's tools. We recommend setting a token, and you should not expose the endpoint without one.
+
+If you choose not to use a token, leave `mcp_bearer_token` empty and follow the MCP-only commands
+below without the `--header` or `-H` option, or without the `headers` property in the VS Code command.
+The bundled plugin configurations expect a token.
+
+If you choose to use one:
+
+1. Generate a token:
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+2. Save the value as `mcp_bearer_token` under `[security]` in
+   `$LISA_DATA_DIR/config/config.toml` (default: `./lisa-data/config/config.toml`), or set it
+   in the [web configuration](http://127.0.0.1:8080/config). Run `./lisa stop` and
+   `./lisa start` to apply the change.
+3. In Bash, enter the same token when prompted and export it as `LISA_MCP_TOKEN`.
+   This keeps the value out of shell history.
+
+   ```bash
+   read -rsp 'Lisa bearer token: ' LISA_MCP_TOKEN; printf '\n'
+   export LISA_MCP_TOKEN
+   ```
+
+   Make the variable available to the process that connects to Lisa. An already-running
+   desktop app may not inherit it from your terminal. Don't commit the token or include
+   it in a plugin bundle.
+
+## 2. Set up from the command line (preferred)
+
+Run these commands from the repository root. Prefer the plugin when supported: it bundles
+the Lisa skill and its MCP connection. The MCP-only commands register the server without
+the skill. Choose one method per assistant.
+
+### Devin Desktop (Devin Local) or Devin CLI
+
+Plugin:
 
 ```bash
-openssl rand -hex 32
+devin plugins install --local ./plugin/lisa
 ```
 
-Save the value as `mcp_bearer_token` under `[security]` in `$LISA_DATA_DIR/config/config.toml`,
-or set it in the [web configuration](http://127.0.0.1:8080/config). Run `./lisa stop` and
-`./lisa start` to apply the change. Use that same value for `LISA_MCP_TOKEN` in each option below.
+Open a new local session with `LISA_MCP_TOKEN` in its environment.
 
-A bearer token is **optional for local connections**, but recommended: without it, any program
-on your computer can use Lisa's tools. To run without authentication, leave `mcp_bearer_token`
-empty and remove the `Authorization` header from a private copy of the plugin's MCP config
-(`.mcp.json` for Devin and Claude; `mcp_config.json` for Antigravity, where you also remove the
-`LISA_MCP_TOKEN` entry in `variables`).
-
-## 1. Set up the plugin from the command line
-
-Run the commands below from the repository root. For clients that use the environment, enter the
-token in Bash without typing it into your shell history:
+MCP only:
 
 ```bash
-read -rsp 'Lisa bearer token: ' LISA_MCP_TOKEN; printf '\n'
-export LISA_MCP_TOKEN
+devin mcp add --scope user --header "Authorization: Bearer $LISA_MCP_TOKEN" \
+  lisa http://127.0.0.1:8000/mcp
 ```
 
-- **Devin Desktop (Devin Local) or Devin CLI:** Run `devin plugins install --local ./plugin/lisa`,
-  then open a new local session. Make sure the process running the session can read
-  `LISA_MCP_TOKEN`; an already-running GUI app may not inherit variables from your terminal.
-- **Claude Code:** Run `claude --plugin-dir ./plugin/lisa` in the same shell to load the plugin
-  for that session with `LISA_MCP_TOKEN` set.
-- **Google Antigravity:** Run `agy plugin install ./plugin/lisa`. In **Plugins → Installed**
-  (or `/plugin`), enable **Lisa** and enter your token when prompted for `LISA_MCP_TOKEN`.
-- **Claude Cowork:** There is no Cowork CLI install step; use the manual upload below.
+Devin cloud sessions cannot reach the loopback endpoint on your machine.
 
-## 2. Set up the plugin manually
+### Claude Code
 
-- **Devin Desktop (Devin Local) or Devin CLI:** Register a local folder with the command above.
-  If you need to edit the connection settings, update `.mcp.json` in that folder, keeping
-  `Authorization: Bearer ${LISA_MCP_TOKEN}` as a variable reference. Supply the token in the
-  environment of the local session rather than putting it in the file.
-- **Claude Code:** To load Lisa without passing a flag each time, add
-  `export CLAUDE_CODE_PLUGIN_DIRS="/absolute/path/to/lisa/plugin/lisa"` to the shell startup
-  file used to launch Claude Code (such as `~/.bashrc`). Start Claude Code with
-  `LISA_MCP_TOKEN` set; the plugin's `.mcp.json` uses it in the bearer header.
-- **Claude Cowork:** ZIP the contents of `plugin/lisa/`, keeping the hidden Claude manifest
-  and `.mcp.json` at their existing relative paths. Upload the bundle from **Customize → Plugins**.
-  Make `LISA_MCP_TOKEN` available to the local process that connects to Lisa. Verify that your
-  Cowork session can use the local MCP through Claude Desktop; a cloud connector cannot reach
-  your loopback address.
-- **Google Antigravity:** Copy the folder to `~/.gemini/config/plugins/lisa/`. The bundled
-  `mcp_config.json` declares the bearer token variable. Enable **Lisa** under **Plugins → Installed**
-  and enter your token when prompted for `LISA_MCP_TOKEN`.
+Plugin (loads for the current session):
 
-Never put a populated token in the plugin files or in an upload archive. For clients that can't
-load this bundle, see [MCP-only setup](../../README.md#mcp-clients).
+```bash
+claude --plugin-dir ./plugin/lisa
+```
 
-Check that the skill loads and that a read-only tool such as `get_ontology` works. If a client cannot use the loopback HTTP endpoint, leave Lisa private and verify a local connection option before changing the server's exposure.
+MCP only:
 
-## Microsoft 365 Copilot at Amadeus
+```bash
+claude mcp add --transport http lisa http://127.0.0.1:8000/mcp \
+  --header "Authorization: Bearer $LISA_MCP_TOKEN"
+```
 
-This local plugin is not an installable Microsoft 365 Copilot package. Using Lisa there would require a separate, Amadeus-approved Microsoft 365 agent or connector that can reach a remote MCP endpoint with approved authentication and data handling. Do not expose the personal Lisa instance or forward its bearer token to Amadeus without that approval. See [Microsoft's MCP integration guidance](https://learn.microsoft.com/en-us/plugins/build-reuse-mcp-servers).
+### Claude Desktop and Claude Cowork
+
+The Claude Code commands do not register Lisa with Claude Desktop or Cowork. These surfaces
+do not have a corresponding CLI setup for Lisa.
+
+### Google Antigravity
+
+Plugin:
+
+```bash
+agy plugin install ./plugin/lisa
+```
+
+In **Plugins → Installed** (or `/plugin`), enable **Lisa** and enter your token when prompted
+for `LISA_MCP_TOKEN`.
+
+MCP only:
+
+```bash
+agy mcp add --type http -H "Authorization: Bearer $LISA_MCP_TOKEN" lisa http://127.0.0.1:8000/mcp
+```
+
+### GitHub Copilot
+
+MCP only, for GitHub Copilot CLI or the native Copilot configuration in VS Code:
+
+```bash
+copilot mcp add --transport http --header 'Authorization: Bearer ${LISA_MCP_TOKEN}' \
+  lisa http://127.0.0.1:8000/mcp
+```
+
+If you use VS Code's editor-managed MCP configuration instead:
+
+```bash
+code --add-mcp '{"name":"lisa","type":"http","url":"http://127.0.0.1:8000/mcp","headers":{"Authorization":"Bearer ${env:LISA_MCP_TOKEN}"}}'
+```
+
+After connecting, try a read-only Lisa tool such as `get_ontology`.
