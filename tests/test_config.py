@@ -5,7 +5,7 @@ import pytest
 import tomlkit
 
 from lisa.common import config as config_module
-from lisa.common.config import NetworkConfig, config_path, load_config, save_config
+from lisa.common.config import MCPClientConfig, NetworkConfig, config_path, load_config, save_config
 
 
 @pytest.fixture(autouse=True)
@@ -26,9 +26,8 @@ def test_first_load_generates_file_with_password(data_dir):
     assert config.network == NetworkConfig("127.0.0.1", 8000, 8080, 8001, 7474, 7687)
     assert stat.S_IMODE(config_path().stat().st_mode) == 0o600
     assert [p.name for p in config_path().parent.iterdir()] == ["config.toml"]
-    # The compose entrypoints extract the password with this pattern.
-    pattern = r"""^db_password *= *["']([^"']*)["']"""
-    assert re.search(pattern, config_path().read_text(), re.M)[1] == config.security.db_password
+    assert len({config.security.redis_auth, config.security.neo4j_auth,
+                config.security.db_password}) == 3
 
 
 def test_password_is_stable_across_loads():
@@ -75,6 +74,66 @@ def test_wrong_type_is_rejected():
     config_path().write_text("[ingestion]\nenable_neo4j = 'false'\n")
 
     with pytest.raises(ValueError, match="enable_neo4j must be of type bool"):
+        load_config()
+
+
+def test_named_clients_and_separate_database_passwords_round_trip():
+    config = load_config()
+    config.security.redis_password = "redis-secret"
+    config.security.neo4j_password = "graph-secret"
+    config.mcp_clients = {
+        "reader": MCPClientConfig("reader-token"),
+        "editor": MCPClientConfig("editor-token", ["read_document", "update_document"]),
+        "paused": MCPClientConfig("paused-token", []),
+        "custom": MCPClientConfig(
+            "custom-token", ["update_document"], "readonly", ["drive_list_files", "update_document"]
+        ),
+        "full": MCPClientConfig("full-token", mode="full", denied_tools=["drive_delete_file"]),
+        "extended": MCPClientConfig("extended-token", ["update_document"], "readonly"),
+    }
+    save_config(config)
+
+    assert load_config() == config
+    assert config.security.redis_auth == "redis-secret"
+    assert config.security.neo4j_auth == "graph-secret"
+    assert config.allows_mcp_tool("reader", "read_document")
+    assert not config.allows_mcp_tool("reader", "query_graph")
+    assert config.allows_mcp_tool("editor", "update_document")
+    assert not config.allows_mcp_tool("editor", "search_vector")
+    assert not config.allows_mcp_tool("paused", "read_document")
+    assert config.allows_mcp_tool("custom", "read_document")
+    assert not config.allows_mcp_tool("custom", "drive_list_files")
+    assert not config.allows_mcp_tool("custom", "update_document")
+    assert config.allows_mcp_tool("full", "query_graph")
+    assert not config.allows_mcp_tool("full", "drive_delete_file")
+    assert config.allows_mcp_tool("extended", "update_document")
+    assert config.allows_mcp_tool("extended", "read_document")
+
+
+def test_legacy_mcp_token_alias():
+    load_config()
+    config_path().write_text('[security]\nmcp_token = "legacy-secret"\n')
+
+    assert load_config().mcp_client_id("legacy-secret") == "legacy-local"
+
+
+@pytest.mark.parametrize(
+    ("data", "error"),
+    [
+        ('mcp_clients = "invalid"', "must be a table"),
+        ('[mcp_clients.reader]\ntoken = ""', "non-empty token"),
+        ('[mcp_clients.reader]\ntoken = "a b"', "without whitespace"),
+        ('[mcp_clients.reader]\ntoken = "a"\nallowed_tools = [1]', "list of tool names"),
+        ('[mcp_clients.reader]\ntoken = "a"\ndenied_tools = [1]', "list of tool names"),
+        ('[mcp_clients.reader]\ntoken = "a"\nmode = "admin"', "mode must be"),
+        ('[mcp_clients.reader]\ntoken = "a"\n[mcp_clients.other]\ntoken = "a"', "unique"),
+    ],
+)
+def test_rejects_invalid_named_clients(data, error):
+    load_config()
+    config_path().write_text(data)
+
+    with pytest.raises(ValueError, match=error):
         load_config()
 
 

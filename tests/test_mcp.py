@@ -18,7 +18,7 @@ from requests import Response
 from starlette.testclient import TestClient
 
 from lisa.common import redis_client
-from lisa.common.config import Config
+from lisa.common.config import Config, MCPClientConfig
 from lisa.common.gemini import Gemini, GeminiError
 from lisa.common.google_auth import GoogleLoginRequired
 from lisa.ingestion import pipeline, runs, worker
@@ -203,9 +203,9 @@ def test_update_document(world, services, editable_document, edit, message):
         assert any(message in world.redis.hget(key, "snippet") for key in keys)
     else:
         assert not keys
-    assert next(
-        item["args_summary"] for item in logs(world) if item["tool"] == "update_document"
-    ) == 'doc_path="a.md"'
+    assert "a.md" not in json.dumps(
+        next(item for item in logs(world) if item["tool"] == "update_document")
+    )
 
 
 @pytest.mark.parametrize(
@@ -888,8 +888,8 @@ def test_drive_creates_file(
     }
     assert media.get_content_type() == mime_type
     assert media.get_payload(decode=True) == data
-    assert "content" not in logs(world)[0]["args_summary"]
-    assert f'name="{name}"' in logs(world)[0]["args_summary"]
+    assert "content" not in json.dumps(logs(world)[0])
+    assert name not in json.dumps(logs(world)[0])
 
 
 @pytest.mark.parametrize(
@@ -928,7 +928,7 @@ def test_drive_rejects_invalid_write_input(
     with pytest.raises(ToolError, match=error):
         call(services, tool, **params, **inputs)
     assert not google.calls
-    assert "content" not in logs(world)[0]["args_summary"]
+    assert "content" not in json.dumps(logs(world)[0])
 
 
 def test_drive_rejects_invalid_upload_mime_type(services, google):
@@ -949,7 +949,7 @@ def test_drive_upload_content_is_not_logged_on_validation_error(world, services,
         call(services, tool, **arguments)
     entry = logs(world)[0]
     assert entry["status"] == "error"
-    assert "synthetic-private-text" not in entry["args_summary"]
+    assert "synthetic-private-text" not in json.dumps(entry)
     assert "synthetic-private-text" not in entry["error"]
 
 
@@ -1008,7 +1008,7 @@ def test_drive_updates_content_and_moves_file(world, services, google, replace_m
     assert metadata == ({"mimeType": replace_mime} if replace_mime else {})
     assert media.get_content_type() == (replace_mime or "application/json")
     assert media.get_payload(decode=True) == b"{}"
-    assert "content" not in logs(world)[0]["args_summary"]
+    assert "content" not in json.dumps(logs(world)[0])
 
 
 def test_drive_rejects_replacing_folder_content(services, google):
@@ -1104,7 +1104,7 @@ def test_missing_login_gives_the_link(world, services, google, tool, arguments):
     services.google = missing
     with pytest.raises(ToolError, match=LOGIN_URL):
         call(services, tool, **arguments)
-    assert logs(world)[0]["status"] == "error" and LOGIN_URL in logs(world)[0]["error"]
+    assert logs(world)[0]["status"] == "error" and LOGIN_URL not in logs(world)[0]["error"]
     status = call(services, "get_google_auth_url")
     assert status["url"] == LOGIN_URL and status["authenticated"] is False
     assert LOGIN_URL in call(services, "ingestion_trigger")["warning"]
@@ -1151,7 +1151,7 @@ def test_execution_log_is_capped_at_fifty(world, services):
     assert set(entries[0]) == {
         "timestamp",
         "tool",
-        "args_summary",
+        "client_id",
         "duration_ms",
         "status",
         "error",
@@ -1159,10 +1159,11 @@ def test_execution_log_is_capped_at_fifty(world, services):
     assert entries[0]["status"] == "success"
 
 
-def test_log_arguments_are_truncated(world, services):
+def test_log_does_not_retain_arguments_or_error_details(world, services):
     with pytest.raises(ToolError):
         call(services, "read_document", doc_path="x" * 500)
-    assert len(logs(world)[0]["args_summary"]) < 250
+    assert "x" * 20 not in json.dumps(logs(world)[0])
+    assert logs(world)[0]["error"] == "Tool execution failed"
 
 
 INITIALIZE = {
@@ -1194,6 +1195,89 @@ def test_http_endpoint(world, services, token, host, header, status):
         headers["Authorization"] = header
     with TestClient(create_app(services)) as client:
         assert client.post("/mcp", json=INITIALIZE, headers=headers).status_code == status
+
+
+def mcp_http_call(client, token, tool, **arguments):
+    response = client.post(
+        "/mcp",
+        json={
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": {"name": tool, "arguments": arguments},
+        },
+        headers={
+            "Accept": "application/json, text/event-stream",
+            "Authorization": f"Bearer {token}",
+        },
+    )
+    assert response.status_code == 200, response.text
+    if response.headers["content-type"].startswith("text/event-stream"):
+        return json.loads(next(line[6:] for line in response.text.splitlines()
+                               if line.startswith("data: ")))["result"]
+    return response.json()["result"]
+
+
+def test_named_mcp_clients_authenticate_and_enforce_tool_policy(world, services, google):
+    google.responses["POST", "files"] = {
+        "id": "folder-id", "name": "private name", "mimeType": MIME_FOLDER,
+    }
+    world.config.security.mcp_bearer_token = "unused-legacy-token"
+    world.config.mcp_clients = {
+        "reader": MCPClientConfig("reader-token"),
+        "editor": MCPClientConfig("editor-token", ["drive_create_folder"]),
+        "paused": MCPClientConfig("paused-token", []),
+    }
+    with TestClient(create_app(services), base_url="http://localhost") as client:
+        assert client.get("/health").json() == {"status": "ok"}
+        headers = {"Accept": "application/json, text/event-stream"}
+        for token in (None, "wrong-token", "unused-legacy-token"):
+            credentials = {"Authorization": f"Bearer {token}"} if token else {}
+            response = client.post("/mcp", json=INITIALIZE, headers=headers | credentials)
+            assert response.status_code == 401
+
+        assert not mcp_http_call(client, "reader-token", "ingestion_status").get("isError")
+        for tool in {
+            "drive_create_file", "drive_create_folder", "drive_update_file", "drive_delete_file",
+            "gmail_create_draft", "calendar_create_event", "calendar_update_event", "query_graph",
+            "update_document", "ingestion_trigger",
+        }:
+            denied = mcp_http_call(client, "reader-token", tool)
+            assert denied["isError"] and "not allowed" in denied["content"][0]["text"]
+        assert mcp_http_call(client, "paused-token", "ingestion_status")["isError"]
+        assert mcp_http_call(client, "editor-token", "ingestion_status")["isError"]
+        assert not google.calls
+
+        result = mcp_http_call(client, "editor-token", "drive_create_folder", name="private name")
+        assert not result.get("isError")
+        assert len(google.calls) == 1
+
+    entry = logs(world)[0]
+    assert entry["client_id"] == "editor" and entry["tool"] == "drive_create_folder"
+    assert "private name" not in json.dumps(entry)
+
+
+def test_named_document_update_passes_authorized_identity_to_worker(world, services):
+    world.config.mcp_clients = {
+        "reader": MCPClientConfig("reader-token"),
+        "editor": MCPClientConfig("editor-token", ["update_document"]),
+    }
+    path = world.markdown / "a.md"
+    path.write_text("original")
+    git(world.markdown, "add", "a.md")
+    git(world.markdown, "commit", "-m", "Track original")
+    update = {
+        "doc_path": "a.md",
+        "expected_sha": hashlib.sha256(b"original").hexdigest(),
+        "content": "updated",
+    }
+    with TestClient(worker.create_app(world.services)) as api:
+        response = api.post("/update-document", json=update,
+                            headers={"Authorization": "Bearer reader-token"})
+        assert response.status_code == 403
+
+    with TestClient(create_app(services), base_url="http://localhost") as client:
+        response = mcp_http_call(client, "editor-token", "update_document", **update)
+        assert not response.get("isError"), response
+    assert logs(world)[0]["client_id"] == "editor"
 
 
 @pytest.mark.parametrize(

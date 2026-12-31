@@ -23,6 +23,20 @@ def test_redis_connect_uses_shared_password(monkeypatch):
     assert (kwargs["host"], kwargs["username"], kwargs["password"]) == ("redis", "default", "pw")
 
 
+def test_database_clients_use_independent_credentials(monkeypatch):
+    monkeypatch.setenv("LISA_NEO4J_URI", "bolt://neo4j:7687")
+    graph_driver = MagicMock()
+    monkeypatch.setattr(neo4j_client.neo4j.GraphDatabase, "driver", graph_driver)
+    config = make_config()
+    config.security.redis_password = "redis-password"
+    config.security.neo4j_password = "neo4j-password"
+
+    kwargs = redis_client.connect(config).connection_pool.connection_kwargs
+    assert kwargs["password"] == "redis-password"
+    Neo4jClient(config)
+    graph_driver.assert_called_once_with("bolt://neo4j:7687", auth=("neo4j", "neo4j-password"))
+
+
 def test_ensure_chunk_index_ignores_only_existing_index():
     client = MagicMock()
     create = client.ft.return_value.create_index

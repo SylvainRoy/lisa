@@ -28,7 +28,7 @@ def connect(config: Config, url: str | None = None) -> redis.Redis:
     return redis.Redis.from_url(
         url,
         username="default",
-        password=config.security.db_password,
+        password=config.security.redis_auth,
         decode_responses=True,
     )
 

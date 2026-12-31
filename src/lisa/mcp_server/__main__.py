@@ -2,6 +2,8 @@
 
 import uvicorn
 from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from lisa.common.logging_utils import setup_logging
 from lisa.mcp_server.server import create_server
@@ -15,12 +17,20 @@ ALLOWED_HOSTS = [
 
 def create_app(services: Services | None = None) -> Starlette:
     services = services or Services()
+    config = services.load_config()
     hosts = ALLOWED_HOSTS.copy()
-    for name in sorted(services.load_config().network_hosts()):
+    for name in sorted(config.network_hosts()):
         host = f"[{name}]" if ":" in name else name
         hosts.extend((host, f"{host}:*"))
-    return create_server(services).http_app(
-        path="/mcp", host_origin_protection=True, allowed_hosts=hosts
+    server = create_server(services)
+
+    @server.custom_route("/health", methods=["GET"])
+    async def health(request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok"})
+
+    return server.http_app(
+        path="/mcp", host_origin_protection=True, allowed_hosts=hosts,
+        stateless_http=bool(config.mcp_clients),
     )
 
 

@@ -8,6 +8,7 @@ from typing import Annotated, Any
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_access_token
 from pydantic import Field
 from redis.commands.search.query import Query
 from redis.exceptions import ResponseError
@@ -83,7 +84,7 @@ def _jsonable(value: Any) -> Any:
     return str(value)
 
 
-def register(mcp: FastMCP, services: Services, token: str) -> None:
+def register(mcp: FastMCP, services: Services, legacy_token: str) -> None:
     @mcp.tool
     def search_vector(query: str, top_k: TopK = 10) -> list[dict[str, Any]]:
         """Semantic search over the documents. Returns ranked chunks (higher score is closer)."""
@@ -136,6 +137,8 @@ def register(mcp: FastMCP, services: Services, token: str) -> None:
         reason: str | None = None,
     ) -> dict[str, Any]:
         """Correct existing Markdown. Use read_document's sha256 and follow ingestion_status."""
+        access = get_access_token()
+        token = access.token if access else legacy_token
         if not token:
             raise ToolError("Document updates require a configured MCP bearer token")
         update = DocumentUpdate(

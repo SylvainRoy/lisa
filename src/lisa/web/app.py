@@ -119,6 +119,10 @@ def create_app(services: Services | None = None) -> FastAPI:
             return {"ok": False, "label": "Unknown", "detail": str(exc)}
         return {"ok": True, "label": "Connected", "detail": ""}
 
+    @app.get("/health")
+    def health() -> dict[str, str]:
+        return {"status": "ok"}
+
     # Dashboard
 
     @app.get("/", response_class=HTMLResponse)

@@ -9,20 +9,22 @@
   <p>No tool has been called yet.</p>
 {% else %}
 <table>
-  <thead><tr><th>Time (UTC)</th><th>Tool</th><th>Duration</th><th>Status</th><th>Details</th></tr></thead>
+  <thead><tr><th>Time (UTC)</th><th>Client</th><th>Tool</th><th>Duration</th><th>Status</th><th>Details</th></tr></thead>
   <tbody>
     {% for entry in logs.value %}
     <tr>
       <td>{{ entry.timestamp }}</td>
+      <td>{{ entry.client_id or "—" }}</td>
       <td><code>{{ entry.tool }}</code></td>
       <td>{{ entry.duration_ms }} ms</td>
       <td><span class="badge {{ entry.status }}">{{ entry.status }}</span></td>
       <td>
+        {% if entry.error %}
         <details>
-          <summary>{{ "args and error" if entry.error else "args" }}</summary>
-          <pre>{{ entry.args_summary or "(none)" }}</pre>
-          {% if entry.error %}<pre class="error">{{ entry.error }}</pre>{% endif %}
+          <summary>Error</summary>
+          <pre class="error">{{ entry.error if entry.client_id else "Tool execution failed" }}</pre>
         </details>
+        {% endif %}
       </td>
     </tr>
     {% endfor %}

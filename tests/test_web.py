@@ -79,6 +79,8 @@ def form(**changes) -> dict:
     config = load_config()
     data = {}
     for section, values in vars(config).items():
+        if section == "mcp_clients":
+            continue
         for key, value in vars(values).items():
             if isinstance(value, bool):
                 if value:
@@ -417,7 +419,12 @@ def test_mcp_log_table(web):
         web.world.redis.lpush(redis_client.MCP_LOGS_KEY, json.dumps(entry))
     text = web.client.get("/logs").text
     assert "tool_54" in text and "tool_05" in text and "tool_04" not in text
-    assert "<details>" in text and "it broke" in text and '<script>"' not in text
+    assert "<details>" in text and "Tool execution failed" in text and "it broke" not in text
+    assert '<script>"' not in text
+
+
+def test_health(web):
+    assert web.client.get("/health").json() == {"status": "ok"}
 
 
 def test_neo4j_extraction_can_be_disabled(web):

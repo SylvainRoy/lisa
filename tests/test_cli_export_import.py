@@ -25,7 +25,8 @@ def cli(tmp_path, monkeypatch):
         "podman": r"""#!/usr/bin/env bash
 set -eu
 case "$*" in
-    'ps --quiet --filter id=lisa-container')
+    'ps --quiet --filter id=lisa-container'|\
+    'ps --quiet --filter id=lisa-container --filter label=com.docker.compose.service=ingestion')
         if [ "$(cat "$SERVICE_STATE")" = running ]; then echo lisa-container; fi
         ;;
     unshare\ *)
@@ -42,16 +43,28 @@ esac
 """,
         "podman-compose": r"""#!/usr/bin/env bash
 set -eu
+if [[ "$*" == 'run --rm --no-deps -T -v '* ]]; then
+    printf '%s\n' 'prepare database credentials' >> "$COMPOSE_LOG"
+    printf '%s\n' "${PREPARE_REDIS_PASSWORD-redis-secret}" \
+        "${PREPARE_NEO4J_PASSWORD-neo4j-secret}" \
+        > "${6%:/run/lisa-bootstrap:z}/passwords"
+    exit
+fi
 printf '%s\n' "$*" >> "$COMPOSE_LOG"
 case "$*" in
     'ps -q')
         if [ -f "$SERVICE_STATE" ]; then echo lisa-container; fi
         ;;
     down) rm -f "$SERVICE_STATE" ;;
-    'up -d') echo running > "$SERVICE_STATE" ;;
-    'up -d --build')
-        printf '%s\n' "$LISA_BIND_IP" "$LISA_MCP_PORT" "$LISA_WEB_PORT" "$LISA_REDIS_UI_PORT" \
-            "$LISA_NEO4J_HTTP_PORT" "$LISA_NEO4J_BOLT_PORT" >> "$COMPOSE_LOG"
+    'stop ingestion') echo stopped > "$SERVICE_STATE" ;;
+    build) ;;
+    'up -d')
+        [ "$LISA_REDIS_PASSWORD" = redis-secret ] && [ "$LISA_NEO4J_PASSWORD" = neo4j-secret ]
+        echo running > "$SERVICE_STATE"
+        if [ "$(head -n 1 "$COMPOSE_LOG")" = build ]; then
+            printf '%s\n' "$LISA_BIND_IP" "$LISA_MCP_PORT" "$LISA_WEB_PORT" "$LISA_REDIS_UI_PORT" \
+                "$LISA_NEO4J_HTTP_PORT" "$LISA_NEO4J_BOLT_PORT" >> "$COMPOSE_LOG"
+        fi
         ;;
     *) exit 2 ;;
 esac
@@ -272,9 +285,12 @@ def test_archive_stops_services_and_only_restarts_running_services(cli, command,
     assert "Replace all data" not in result.stderr
     expected = ["ps -q"]
     if state is not None:
+        expected.append("ps -q")
+        if state == "running":
+            expected.append("stop ingestion")
         expected.append("down")
     if state == "running":
-        expected.append("up -d")
+        expected.extend(["prepare database credentials", "up -d"])
         assert services.read_text() == "running\n"
     else:
         assert not services.exists()
@@ -300,7 +316,9 @@ def test_archive_failure_cleans_staging_and_restarts_services(cli, monkeypatch, 
     assert archive.exists() == (command == "import")
     assert not list(archive.parent.glob("*.tmp.*"))
     assert not list(data.parent.glob("lisa-data.import.*"))
-    assert log.read_text().splitlines() == ["ps -q", "down", "up -d"]
+    assert log.read_text().splitlines() == [
+        "ps -q", "ps -q", "stop ingestion", "down", "prepare database credentials", "up -d",
+    ]
     assert services.read_text() == "running\n"
 
 
@@ -309,7 +327,8 @@ def test_start_uses_default_network(cli):
     result = run("start")
     assert result.returncode == 0, result.stderr
     assert log.read_text().splitlines() == [
-        "up -d --build", "127.0.0.1", "8000", "8080", "8001", "7474", "7687",
+        "build", "prepare database credentials", "up -d",
+        "127.0.0.1", "8000", "8080", "8001", "7474", "7687",
     ]
     assert "http://127.0.0.1:8000/mcp" in result.stdout
 
@@ -332,7 +351,8 @@ def test_start_reads_network_and_respects_env_overrides(cli, monkeypatch):
     result = run("start")
     assert result.returncode == 0, result.stderr
     assert log.read_text().splitlines() == [
-        "up -d --build", "[2001:db8::2]", "28000", "18080", "18001", "17474", "17687",
+        "build", "prepare database credentials", "up -d",
+        "[2001:db8::2]", "28000", "18080", "18001", "17474", "17687",
     ]
     assert "http://[2001:db8::2]:28000/mcp" in result.stdout
     assert "http://[2001:db8::2]:18080" in result.stdout
@@ -363,4 +383,20 @@ def test_import_rolls_back_if_replacement_fails(cli, monkeypatch):
     assert list(data.iterdir()) == [previous]
     assert previous.read_text() == "previous state"
     assert not list(data.parent.glob("lisa-data.import.*"))
-    assert log.read_text().splitlines() == ["ps -q", "down", "up -d"]
+    assert log.read_text().splitlines() == [
+        "ps -q", "ps -q", "stop ingestion", "down", "prepare database credentials", "up -d",
+    ]
+
+
+@pytest.mark.parametrize("password", ["", "invalid password"])
+def test_start_rejects_unusable_database_passwords(cli, monkeypatch, password):
+    run, data, _, services, log = cli
+    monkeypatch.setenv("PREPARE_REDIS_PASSWORD", password)
+
+    result = run("start")
+
+    assert result.returncode != 0
+    assert "Invalid database credentials" in result.stderr
+    assert log.read_text().splitlines() == ["build", "prepare database credentials"]
+    assert not list(data.glob(".db-auth.*"))
+    assert not services.exists()

@@ -19,6 +19,9 @@ RUN uv sync --frozen --no-dev --no-install-project
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
+RUN groupadd --gid 1000 lisa && useradd --uid 1000 --gid 1000 --create-home lisa
+USER 1000:1000
+
 ENV PATH=/app/.venv/bin:$PATH LISA_DATA_DIR=/data PYTHONUNBUFFERED=1
 EXPOSE 8000
 CMD ["python", "-m", "lisa.mcp_server"]

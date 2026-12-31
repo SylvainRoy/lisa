@@ -5,8 +5,6 @@ import json
 import sys
 from pathlib import Path
 
-import uvicorn
-
 from lisa.common.config import load_config
 from lisa.common.logging_utils import setup_logging
 from lisa.ingestion import graph_io, pipeline, worker
@@ -51,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     setup_logging()
     if command == "serve":
         load_config()
-        uvicorn.run(worker.create_app(), host="0.0.0.0", port=PORT)
+        worker.serve(PORT)
         return 0
     if command == "check":
         result = pipeline.check()

@@ -24,7 +24,7 @@ class Neo4jClient:
     ) -> None:
         uri = uri or os.environ.get("LISA_NEO4J_URI") or "bolt://127.0.0.1:7687"
         self._driver = driver or neo4j.GraphDatabase.driver(
-            uri, auth=(NEO4J_USER, config.security.db_password)
+            uri, auth=(NEO4J_USER, config.security.neo4j_auth)
         )
 
     def __enter__(self) -> "Neo4jClient":

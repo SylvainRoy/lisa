@@ -1,6 +1,8 @@
 """Central configuration stored in $LISA_DATA_DIR/config/config.toml."""
 
+import hmac
 import os
+import re
 import secrets
 import tempfile
 from dataclasses import asdict, dataclass, field, fields
@@ -14,7 +16,7 @@ CONFIG_FILE = "config.toml"
 
 HEADER = (
     "Lisa configuration, auto-generated on first start. Contains secrets.",
-    "Neo4j keeps the db_password it was first started with: changing it later",
+    "Neo4j keeps the password it was first started with: changing it later",
     "requires changing it in Neo4j too.",
 )
 
@@ -23,6 +25,39 @@ HEADER = (
 class SecurityConfig:
     db_password: str = ""
     mcp_bearer_token: str = ""
+    redis_password: str = ""
+    neo4j_password: str = ""
+
+    @property
+    def redis_auth(self) -> str:
+        return self.redis_password or self.db_password
+
+    @property
+    def neo4j_auth(self) -> str:
+        return self.neo4j_password or self.db_password
+
+
+READONLY_TOOLS = frozenset({
+    "search_vector", "search_fulltext", "read_document", "get_ontology",
+    "gmail_search", "gmail_read", "gmail_read_attachment", "gmail_get_attachment",
+    "contacts_search", "calendar_list_events", "drive_list_files", "drive_get_file",
+    "drive_read_file", "ingestion_status",
+})
+
+
+@dataclass
+class MCPClientConfig:
+    token: str = field(repr=False)
+    allowed_tools: list[str] | None = None
+    mode: str | None = None
+    denied_tools: list[str] = field(default_factory=list)
+
+    def allows(self, tool: str) -> bool:
+        if tool in self.denied_tools:
+            return False
+        if self.mode == "full" or tool in (self.allowed_tools or ()):
+            return True
+        return (self.mode == "readonly" or self.allowed_tools is None) and tool in READONLY_TOOLS
 
 
 @dataclass
@@ -90,6 +125,29 @@ class Config:
     ingestion: IngestionConfig = field(default_factory=IngestionConfig)
     urls: UrlsConfig = field(default_factory=UrlsConfig)
     network: NetworkConfig = field(default_factory=NetworkConfig)
+    mcp_clients: dict[str, MCPClientConfig] = field(default_factory=dict)
+
+    def mcp_client_id(self, token: str) -> str | None:
+        if not token:
+            return None
+        supplied = token.encode()
+        if self.mcp_clients:
+            matched = None
+            for name, client in self.mcp_clients.items():
+                if hmac.compare_digest(supplied, client.token.encode()):
+                    matched = name
+            return matched
+        if hmac.compare_digest(supplied, self.security.mcp_bearer_token.encode()):
+            return "legacy-local"
+        return None
+
+    def allows_mcp_tool(self, client_id: str | None, tool: str) -> bool:
+        if self.mcp_clients:
+            client = self.mcp_clients.get(client_id) if client_id is not None else None
+            return client is not None and client.allows(tool)
+        if tool == "update_document":
+            return client_id == "legacy-local"
+        return True
 
     def network_hosts(self) -> set[str]:
         hosts = set()
@@ -152,18 +210,52 @@ def _new_password() -> str:
 def _default_document() -> tomlkit.TOMLDocument:
     config = Config()
     config.security.db_password = _new_password()
+    config.security.redis_password = _new_password()
+    config.security.neo4j_password = _new_password()
     document = tomlkit.document()
     for line in HEADER:
         document.add(tomlkit.comment(line))
     for section, values in asdict(config).items():
-        document.add(section, values)
+        if section != "mcp_clients":
+            document.add(section, values)
     return document
+
+
+def _parse_mcp_clients(section: object) -> dict[str, MCPClientConfig]:
+    if not isinstance(section, dict):
+        raise ValueError("[mcp_clients] must be a table")
+    clients = {}
+    tokens = set()
+    for name, values in section.items():
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or not isinstance(values, dict):
+            raise ValueError("Each MCP client must have a named configuration table")
+        token = values.get("token")
+        if not isinstance(token, str) or not token or any(c.isspace() for c in token):
+            raise ValueError(f"MCP client {name} requires a non-empty token without whitespace")
+        if token in tokens:
+            raise ValueError("MCP client tokens must be unique")
+        tokens.add(token)
+        mode = values.get("mode")
+        if "mode" in values and mode not in ("readonly", "full"):
+            raise ValueError(f'MCP client {name}: mode must be "readonly" or "full"')
+        for key in ("allowed_tools", "denied_tools"):
+            if key in values and (
+                not isinstance(values[key], list)
+                or not all(isinstance(tool, str) and tool for tool in values[key])
+            ):
+                raise ValueError(f"MCP client {name}: {key} must be a list of tool names")
+        clients[name] = MCPClientConfig(
+            token, values.get("allowed_tools"), mode, values.get("denied_tools", [])
+        )
+    return clients
 
 
 def _parse(document: tomlkit.TOMLDocument) -> Config:
     data = document.unwrap()
     config = Config()
     for section_field in fields(Config):
+        if section_field.name == "mcp_clients":
+            continue
         section = getattr(config, section_field.name)
         values = data.get(section_field.name, {})
         for item in fields(section):
@@ -176,6 +268,12 @@ def _parse(document: tomlkit.TOMLDocument) -> Config:
                     f"[{section_field.name}] {item.name} must be of type {expected.__name__}"
                 )
             setattr(section, item.name, value)
+    legacy = data.get("security", {})
+    if "mcp_bearer_token" not in legacy and "mcp_token" in legacy:
+        if not isinstance(legacy["mcp_token"], str):
+            raise ValueError("[security] mcp_token must be of type str")
+        config.security.mcp_bearer_token = legacy["mcp_token"]
+    config.mcp_clients = _parse_mcp_clients(data.get("mcp_clients", {}))
     if errors := config.network.errors():
         raise ValueError("; ".join(errors))
     for name in ("ocr_model", "extraction_model"):
@@ -204,8 +302,25 @@ def save_config(config: Config, path: Path | None = None) -> None:
     else:
         document = _default_document()
     for section, values in asdict(config).items():
+        if section == "mcp_clients":
+            continue
         if section not in document:
             document.add(section, tomlkit.table())
         for key, value in values.items():
             document[section][key] = value
+    if config.mcp_clients or "mcp_clients" in document:
+        if "mcp_clients" not in document:
+            document.add("mcp_clients", tomlkit.table())
+        clients = document["mcp_clients"]
+        for name in list(clients):
+            if name not in config.mcp_clients:
+                del clients[name]
+        for name, client in config.mcp_clients.items():
+            if name not in clients:
+                clients.add(name, tomlkit.table())
+            for key, value in asdict(client).items():
+                if value is None or (key == "denied_tools" and not value):
+                    clients[name].pop(key, None)
+                else:
+                    clients[name][key] = value
     write_private(path, tomlkit.dumps(document))

@@ -107,6 +107,34 @@ load_network() {
 compose() (
     if [ "$1" = up ]; then
         load_network || return 1
+        local credentials passwords
+        credentials="$(mktemp -d "$LISA_DATA_DIR/.db-auth.XXXXXXXX")" || return 1
+        trap 'rm -f -- "$credentials/passwords"; rmdir -- "$credentials"' EXIT
+        podman-compose run --rm --no-deps -T -v "$credentials:/run/lisa-bootstrap:z" web python -c '
+from pathlib import Path
+from lisa.common.config import load_config, write_private
+s = load_config().security
+write_private(Path("/run/lisa-bootstrap/passwords"), f"{s.redis_auth}\n{s.neo4j_auth}\n")
+' || return 1
+        mapfile -t passwords < "$credentials/passwords" || return 1
+        rm -- "$credentials/passwords" || return 1
+        if [ "${#passwords[@]}" -ne 2 ] ||
+            [[ ! "${passwords[0]}" =~ ^[A-Za-z0-9_.-]+$ || ! "${passwords[1]}" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+            echo "Invalid database credentials: use letters, digits, dots, dashes or underscores." >&2
+            return 1
+        fi
+        export LISA_REDIS_PASSWORD="${passwords[0]}" LISA_NEO4J_PASSWORD="${passwords[1]}"
+    elif [ "$1" = down ]; then
+        local containers container running
+        containers="$(podman-compose ps -q)" || return 1
+        for container in $containers; do
+            running="$(podman ps --quiet --filter "id=$container" \
+                --filter "label=com.docker.compose.service=ingestion")" || return 1
+            if [ -n "$running" ]; then
+                podman-compose stop ingestion || return 1
+                break
+            fi
+        done
     fi
     podman-compose "$@"
 )
@@ -274,7 +302,8 @@ case "${1:-}" in
         load_network
         mkdir -p "$LISA_DATA_DIR"/{config,redis,neo4j/data,neo4j/logs,markdown,ontology}
         chmod 700 "$LISA_DATA_DIR/config"
-        compose up -d --build
+        compose build
+        compose up -d
         host="$LISA_BIND_IP"
         case "$host" in
             0.0.0.0) host=127.0.0.1 ;;

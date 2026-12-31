@@ -36,8 +36,9 @@ neo4j/      Neo4j data and logs
 
 ## Quickstart
 
-Requirements: Linux with `git`, rootless Podman and `podman-compose`. The containers must resolve
-each other by name (built in from Podman 4; Podman 3 needs the `dnsname` plugin).
+Requirements: Linux with `git`, rootless Podman with `keep-id:uid=...,gid=...` support, and
+`podman-compose`. Run Lisa as the owner of `LISA_DATA_DIR` and its Git worktrees; that host
+user is mapped to the app containers' non-root user.
 
 ```bash
 git clone https://github.com/SylvainRoy/lisa.git && cd lisa
@@ -55,9 +56,11 @@ Then:
 3. Click **Connect Google Account**.
 4. Run the dry-run check (below) before the first ingestion.
 
-`config/config.toml` is generated on first start, with a random `db_password`. Use that password to
-log in to Neo4j Browser (user `neo4j`) and RedisInsight (user `default`). Neo4j keeps the password
-it was first started with, so changing it in the file alone breaks the connection.
+`config/config.toml` is generated on first start with separate random `redis_password` and
+`neo4j_password` values under `[security]`. Existing configs fall back to `db_password` for
+each unset password. Use the respective password in RedisInsight (user `default`) and Neo4j
+Browser (user `neo4j`). Neo4j keeps its initialized password: change it in Neo4j before changing
+the effective password in the file. Restart Lisa after changing a password.
 
 ## Google setup
 
@@ -128,9 +131,8 @@ if the web UI address changes.
 
 A non-loopback bind publishes all five ports beyond localhost. The web UI has no login.
 Keep these ports on a trusted private network or behind appropriate access controls; don't
-publish them directly to the internet. An MCP bearer token is strongly advised unless the
-client and server are on the same machine and MCP is reachable only over loopback.
-Use TLS where traffic leaves a trusted network.
+publish them directly to the internet. Configure a separate named token for each remote MCP
+client, and use TLS where traffic leaves a trusted network.
 
 ## Commands
 
@@ -146,14 +148,17 @@ Use TLS where traffic leaves a trusted network.
 ./lisa export-graph [graph.yaml]
 ```
 
-The same with `podman-compose`, from the repository, with `LISA_DATA_DIR` set:
+Use `./lisa start` to build and start the stack: it reads the effective DB passwords and
+passes only the relevant one to each DB container. Other commands can be run directly with
+`podman-compose`, from the repository, with `LISA_DATA_DIR` set:
 
 ```bash
-podman-compose up -d --build     # use ./lisa start the first time
-podman-compose down
 podman-compose logs -f ingestion
 podman-compose exec ingestion python -m lisa.ingestion run
 ```
+
+Use `./lisa stop` rather than `podman-compose down` to let ingestion drain before the
+databases stop. The worker waits up to 25 seconds for active runs.
 
 After ingestion has finished, backfill missing Drive links from the Markdown manifest:
 
@@ -192,6 +197,26 @@ ingestion run that changes documents makes a local commit in `markdown/`, which 
 to find what changed. To copy or back up either repository, use git from your computer.
 
 ## MCP clients
+
+Configure named clients in `$LISA_DATA_DIR/config/config.toml` and restart Lisa:
+
+```toml
+[mcp_clients.claude-code]
+token = "<unique random token>"
+
+[mcp_clients.devin]
+token = "<different random token>"
+allowed_tools = ["search_fulltext", "read_document", "update_document"]
+```
+
+With no `mode`, omit `allowed_tools` for the default read-only policy, or set an explicit
+list to replace that default (`[]` permits no tools). With `mode = "readonly"`,
+`allowed_tools` adds to the read-only policy; `mode = "full"` allows all tools.
+`denied_tools` always takes precedence. The read-only policy excludes `query_graph`, because it accepts
+write-capable Cypher, or tools that change Drive, draft mail, modify Calendar, update documents,
+or trigger ingestion. A configured named client requires authentication; when any named
+clients exist, the local legacy token is not accepted. Each client sends its own
+`Authorization: Bearer <token>` header.
 
 See the [Lisa integration guide](plugin/lisa/README.md) to connect your AI assistant.
 

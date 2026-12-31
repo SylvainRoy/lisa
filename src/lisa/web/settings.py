@@ -13,13 +13,17 @@ from lisa.common.config import Config
 SECRETS = {
     "security.db_password",
     "security.mcp_bearer_token",
+    "security.redis_password",
+    "security.neo4j_password",
     "google.oauth_client_secret",
     "google.gemini_api_key",
 }
 NOT_CLEARABLE = {"security.db_password"}
 HELP = {
-    "security.db_password": "Neo4j keeps its first password: change it there too, then restart.",
-    "security.mcp_bearer_token": "Empty: no authentication. Restart mcp after a change.",
+    "security.db_password": "Fallback for databases without a separate password.",
+    "security.mcp_bearer_token": "Local use only when no named clients are configured.",
+    "security.redis_password": "Defaults to db_password. Restart Lisa after a change.",
+    "security.neo4j_password": "Defaults to db_password. Change it in Neo4j too, then restart.",
     "google.drive_root_folder_id": "The last part of the folder's URL in Google Drive.",
     "ingestion.enable_neo4j": "Unticked: ingestion no longer extracts documents into Neo4j.",
     "urls.web_ui_url": "Register <web_ui_url>/auth/google/callback as redirect URI in Google.",
@@ -32,6 +36,8 @@ def form_fields(config: Config) -> list[tuple[str, list[dict[str, Any]]]]:
     """Fields by section. Secret values are never included."""
     sections = []
     for section in fields(Config):
+        if section.name == "mcp_clients":
+            continue
         values = getattr(config, section.name)
         items = []
         for item in fields(values):
@@ -65,6 +71,8 @@ def apply_form(config: Config, form: Mapping[str, str]) -> tuple[Config, list[st
     config = copy.deepcopy(config)
     errors = []
     for section in fields(Config):
+        if section.name == "mcp_clients":
+            continue
         values = getattr(config, section.name)
         for item in fields(values):
             name = f"{section.name}.{item.name}"
@@ -90,10 +98,12 @@ def apply_form(config: Config, form: Mapping[str, str]) -> tuple[Config, list[st
 
 def _validate(config: Config) -> list[str]:
     errors = config.network.errors()
-    if not _PASSWORD_RE.fullmatch(config.security.db_password):
-        errors.append(
-            "security.db_password needs at least 8 letters, digits, dots, dashes or underscores"
-        )
+    for name in ("db_password", "redis_password", "neo4j_password"):
+        password = getattr(config.security, name)
+        if (password or name == "db_password") and not _PASSWORD_RE.fullmatch(password):
+            errors.append(
+                f"security.{name} needs at least 8 letters, digits, dots, dashes or underscores"
+            )
     if config.ingestion.chunk_size <= 0:
         errors.append("ingestion.chunk_size must be positive")
     elif not 0 <= config.ingestion.chunk_overlap < config.ingestion.chunk_size:

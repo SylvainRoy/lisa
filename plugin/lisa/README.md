@@ -10,14 +10,15 @@ and replace the endpoint with your reachable Lisa URL; the bundled plugin uses t
 - **Same machine, loopback only (`127.0.0.1`): No bearer token is needed.** The AI client and
   the MCP server must both run on that machine, and the server must be reachable only over
   loopback. Without a token, other programs on the same machine can also use Lisa's tools.
-- **Anything else: A bearer token is strongly advised.** This includes binding to a non-loopback
-  IP, connecting over a private network, and using a remote or cloud client.
+- **Anything else: Use a named bearer token per client.** Configure
+  [named clients and tool permissions](../../README.md#mcp-clients) before connecting a remote
+  client. Give each client only the tools it needs.
 
 If you choose not to use a token, leave `mcp_bearer_token` empty and follow the MCP-only commands
 below without the `--header` or `-H` option, or without the `headers` property in the VS Code command.
 The bundled plugin configurations expect a token.
 
-If you choose to use one:
+To configure a token:
 
 1. Generate a token:
 
@@ -25,11 +26,12 @@ If you choose to use one:
    openssl rand -hex 32
    ```
 
-2. Save the value as `mcp_bearer_token` under `[security]` in
-   `$LISA_DATA_DIR/config/config.toml` (default: `./lisa-data/config/config.toml`), or set it
-   on the web UI's `/config` page. Run `./lisa stop` and
-   `./lisa start` to apply the change.
-3. In Bash, enter the same token when prompted and export it as `LISA_MCP_TOKEN`.
+2. Save the value as `token` in that client's `[mcp_clients.<name>]` table in
+   `$LISA_DATA_DIR/config/config.toml` (default: `./lisa-data/config/config.toml`).
+   For legacy local-only use without any named clients, you can instead set
+   `mcp_bearer_token` under `[security]` or on the web UI's `/config` page.
+   Run `./lisa stop` and `./lisa start` to apply the change.
+3. In Bash, enter the client's token when prompted and export it as `LISA_MCP_TOKEN`.
    This keeps the value out of shell history.
 
    ```bash
