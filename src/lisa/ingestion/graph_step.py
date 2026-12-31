@@ -6,6 +6,7 @@ so removing a document only removes what no other document supports. Entities ar
 """
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
@@ -17,6 +18,7 @@ from lisa.common.logging_utils import utc_now_iso
 from lisa.common.neo4j_client import STATE_ID, Neo4jClient
 from lisa.common.paths import nfc
 from lisa.ingestion.changes import pending_work, read_document, source_urls
+from lisa.ingestion.entity_resolution import graph_entities, normalize_key_value, resolve_entities
 from lisa.ingestion.index_step import doc_hash
 from lisa.ingestion.ontology import ENTITY_ID_RE, Ontology
 
@@ -314,13 +316,45 @@ class GraphStep:
         )
         return {r["path"]: r["sha"] for r in result.records}
 
-    def _known_entities(self) -> str:
-        result = self.neo4j.execute(
-            "MATCH (n:Entity) WHERE n:Person OR n:Organization OR n:Asset "
-            "RETURN n.id AS id, n.name AS name ORDER BY COUNT { (n)--() } DESC LIMIT $limit",
-            {"limit": MAX_KNOWN_ENTITIES},
+    def _known_entities(self, path: str, text: str) -> str:
+        classes = sorted(
+            {"Person", "Organization", "Asset"}
+            | {cls for cls in self.ontology.classes if self.ontology.unique_keys(cls)}
         )
-        return "\n".join(f"{r['id']} {r['name'] or ''}".strip() for r in result.records)
+        content = normalize_key_value(text)
+        filename = normalize_key_value(path)
+        ranked: list[tuple[bool, int, str, str]] = []
+        for row in graph_entities(self.neo4j, self.ontology, classes):
+            props = row["properties"]
+            name = props.get("name") or ""
+            nicknames = props.get("nicknames") or []
+            if isinstance(nicknames, str):
+                nicknames = [nicknames]
+            slots = dict.fromkeys(
+                slot for cls in sorted(row["labels"]) for slot in self.ontology.key_slots(cls)
+            )
+            attributes = {}
+            for slot in slots:
+                targets = {target for kind, target in row["references"] if kind == slot.upper()}
+                value = next(iter(targets)) if len(targets) == 1 else props.get(slot)
+                if normalize_key_value(value):
+                    attributes[slot] = value
+            values = [name, *nicknames, *attributes.values()]
+            relevant = False
+            for value in values:
+                if normalized := normalize_key_value(value):
+                    pattern = rf"(?<![^\W_]){re.escape(normalized)}(?![^\W_])"
+                    if re.search(pattern, content) or re.search(pattern, filename):
+                        relevant = True
+                        break
+            details = [f"{slot}={value}" for slot, value in attributes.items()]
+            if nicknames:
+                details.append(f"nicknames={', '.join(map(str, nicknames))}")
+            line = f"{row['id']} {name}".rstrip()
+            if details:
+                line += f" ({'; '.join(details)})"
+            ranked.append((not relevant, -row["degree"], row["id"], line))
+        return "\n".join(line for _, _, _, line in sorted(ranked)[:MAX_KNOWN_ENTITIES])
 
     def _remove(self, path: str) -> None:
         statements = [(cypher, {"path": path}) for cypher in DETACH_STATEMENTS]
@@ -340,7 +374,7 @@ class GraphStep:
         nodes: list[Node] = []
         relations: list[Relation] = []
         warnings: list[str] = []
-        known = self._known_entities()
+        known = self._known_entities(path, text)
         for start in range(0, len(text) or 1, MAX_PROMPT_CHARS):
             prompt = (
                 f"Known entities:\n{known}\n\nDocument path: {path}\n"
@@ -395,6 +429,10 @@ class GraphStep:
                     markdown_path=path,
                     markdown_sha256=sha,
                 )
+                _, resolution_warnings = resolve_entities(
+                    self.neo4j, self.ontology, nodes, relations
+                )
+                warnings.extend(resolution_warnings)
                 self.neo4j.execute_batch(build_statements(path, properties, nodes, relations))
                 counts["extracted"] += 1
                 counts["entities"] += len(nodes)

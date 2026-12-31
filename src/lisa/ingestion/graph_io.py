@@ -21,6 +21,7 @@ from lisa.common.config import Config, markdown_dir, ontology_dir
 from lisa.common.neo4j_client import STATE_ID
 from lisa.common.paths import nfc
 from lisa.ingestion import manifest
+from lisa.ingestion.entity_resolution import resolve_entities
 from lisa.ingestion.graph_step import (
     SCHEMA_STATEMENTS,
     Node,
@@ -276,18 +277,11 @@ def import_graph(text: str, mark_head: bool, services: Services | None = None) -
     config = services.load_config()
     repo = markdown_dir()
     git_utils.ensure_repo(repo)
-    data = parse_graph(_load_ontology(config), text)
+    ontology = _load_ontology(config)
+    data = parse_graph(ontology, text)
     paths = match_documents(repo, data.documents)
-    statements = import_statements(data, paths)
     head = git_utils.head_commit(repo) if mark_head else None
-    if head:
-        statements.append(
-            (
-                "MERGE (s:LisaState {id: $id}) SET s.last_commit = $commit, s.pending = []",
-                {"id": STATE_ID, "commit": head},
-            )
-        )
-    elif mark_head:
+    if mark_head and not head:
         data.warnings.append("The markdown repository has no commit: nothing marked as extracted")
     with services.neo4j(config) as neo4j:
         for statement in (
@@ -295,6 +289,20 @@ def import_graph(text: str, mark_head: bool, services: Services | None = None) -
             "CREATE INDEX lisa_document_id IF NOT EXISTS FOR (d:Document) ON (d.id)",
         ):
             neo4j.execute(statement)
+        remap, warnings = resolve_entities(
+            neo4j, ontology, data.nodes, data.relations, data.evidence
+        )
+        if data.owner:
+            data.owner = remap.get(data.owner, data.owner)
+        data.warnings.extend(warnings)
+        statements = import_statements(data, paths)
+        if head:
+            statements.append(
+                (
+                    "MERGE (s:LisaState {id: $id}) SET s.last_commit = $commit, s.pending = []",
+                    {"id": STATE_ID, "commit": head},
+                )
+            )
         total = len(statements)
         for start in range(0, total, BATCH_SIZE):
             chunk = statements[start : start + BATCH_SIZE]
