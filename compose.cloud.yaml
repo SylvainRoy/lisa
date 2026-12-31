@@ -1,0 +1,44 @@
+services:
+  redis:
+    ports: !reset []
+    restart: on-failure
+    environment:
+      LISA_REDIS_PASSWORD_FILE: /run/lisa-redis-password
+    volumes:
+      - ${LISA_SECRETS_DIR:-/run/lisa-secrets}/redis-password:/run/lisa-redis-password:ro,z
+
+  neo4j:
+    ports: !reset []
+    restart: on-failure
+    environment:
+      LISA_NEO4J_PASSWORD_FILE: /run/lisa-neo4j-password
+    volumes:
+      - ${LISA_SECRETS_DIR:-/run/lisa-secrets}/neo4j-password:/run/lisa-neo4j-password:ro,z
+
+  ingestion:
+    userns_mode: !reset ""
+    restart: on-failure
+    environment:
+      LISA_RUNTIME_CONFIG: /run/lisa-runtime.json
+    volumes:
+      - ${LISA_SECRETS_DIR:-/run/lisa-secrets}/runtime.json:/run/lisa-runtime.json:ro,z
+
+  mcp:
+    userns_mode: !reset ""
+    restart: on-failure
+    environment:
+      LISA_BIND_IP: "127.0.0.1"
+      LISA_RUNTIME_CONFIG: /run/lisa-runtime.json
+    ports: !override ["127.0.0.1:8000:8000"]
+    volumes:
+      - ${LISA_SECRETS_DIR:-/run/lisa-secrets}/runtime.json:/run/lisa-runtime.json:ro,z
+
+  web:
+    userns_mode: !reset ""
+    restart: on-failure
+    environment:
+      LISA_BIND_IP: "127.0.0.1"
+      LISA_RUNTIME_CONFIG: /run/lisa-runtime.json
+    ports: !override ["127.0.0.1:8080:8080"]
+    volumes:
+      - ${LISA_SECRETS_DIR:-/run/lisa-secrets}/runtime.json:/run/lisa-runtime.json:ro,z

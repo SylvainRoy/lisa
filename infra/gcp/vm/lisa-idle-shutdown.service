@@ -1,0 +1,11 @@
+[Unit]
+Description=Check whether Lisa is idle
+After=lisa.service
+ConditionPathExists=/run/lisa-secrets/ready
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/lisa/vm.env
+ExecStart=/opt/lisa/infra/gcp/vm/lisa-idle-shutdown.sh
+TimeoutStartSec=60s
+UMask=0077

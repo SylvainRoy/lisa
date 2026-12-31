@@ -1,3 +1,4 @@
+import json
 import re
 import stat
 
@@ -115,6 +116,62 @@ def test_legacy_mcp_token_alias():
     config_path().write_text('[security]\nmcp_token = "legacy-secret"\n')
 
     assert load_config().mcp_client_id("legacy-secret") == "legacy-local"
+
+
+@pytest.fixture
+def runtime_config(data_dir, monkeypatch):
+    file = data_dir / "runtime.json"
+    payload = {
+        "security": {"redis_password": "runtime-redis", "neo4j_password": "runtime-neo4j"},
+        "google": {
+            "oauth_client_id": "runtime-id",
+            "oauth_client_secret": "runtime-oauth-secret",
+            "gemini_api_key": "runtime-gemini",
+        },
+        "mcp_clients": {"reader": {"token": "runtime-mcp-token"}},
+    }
+    file.write_text(json.dumps(payload))
+    monkeypatch.setenv("LISA_RUNTIME_CONFIG", str(file))
+    return file, payload
+
+
+def test_cloud_config_prefers_runtime_secrets_and_never_saves_them(runtime_config):
+    path = config_path()
+    path.parent.mkdir()
+    path.write_text(
+        '[security]\ndb_password = "old-password"\nmcp_token = "old-token"\n'
+        '[mcp_clients.old]\ntoken = "old-token"\n'
+        '[google]\ngemini_api_key = "old-key"\ndrive_root_folder_id = "drive-folder"\n'
+    )
+
+    config = load_config()
+    assert config.security.redis_auth == "runtime-redis"
+    assert config.security.neo4j_auth == "runtime-neo4j"
+    assert config.google.gemini_api_key == "runtime-gemini"
+    assert config.google.drive_root_folder_id == "drive-folder"
+    assert config.mcp_client_id("runtime-mcp-token") == "reader"
+    assert config.mcp_client_id("old-token") is None
+    config.ingestion.chunk_size = 1000
+    save_config(config)
+
+    stored = path.read_text()
+    assert all(value not in stored for value in ("runtime-", "old-", "mcp_clients"))
+    assert load_config().ingestion.chunk_size == 1000
+
+
+@pytest.mark.parametrize("problem", ["missing", "empty", "malformed"])
+def test_cloud_config_fails_closed_without_runtime_secrets(runtime_config, problem):
+    file, payload = runtime_config
+    if problem == "missing":
+        file.unlink()
+    elif problem == "empty":
+        payload["mcp_clients"] = {}
+        file.write_text(json.dumps(payload))
+    else:
+        file.write_text("[not JSON")
+
+    with pytest.raises(ValueError, match="runtime secrets"):
+        load_config()
 
 
 @pytest.mark.parametrize(

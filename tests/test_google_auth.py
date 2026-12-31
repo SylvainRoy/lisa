@@ -50,6 +50,22 @@ def test_valid_token_is_returned(tmp_path):
     assert credentials.token == "access"
 
 
+def test_cloud_google_token_does_not_persist_runtime_client_credentials(tmp_path, monkeypatch):
+    monkeypatch.setenv("LISA_RUNTIME_CONFIG", "/run/lisa-runtime.json")
+    config = Config()
+    config.google.oauth_client_id = "runtime-client-id"
+    config.google.oauth_client_secret = "runtime-client-secret"
+    path = write_token(tmp_path / "token.json")
+
+    credentials = load_credentials(config, path)
+    assert credentials.client_id == "runtime-client-id"
+    assert credentials.client_secret == "runtime-client-secret"
+    google_auth.save_credentials(credentials, path)
+
+    assert not {"client_id", "client_secret"} & json.loads(path.read_text()).keys()
+    assert load_credentials(config, path).token == "access"
+
+
 def test_read_only_drive_scope_requires_reconnection(tmp_path):
     scopes = [
         "https://www.googleapis.com/auth/drive.readonly"

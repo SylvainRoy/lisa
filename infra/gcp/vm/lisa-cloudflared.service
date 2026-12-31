@@ -1,0 +1,24 @@
+[Unit]
+Description=Lisa Cloudflare MCP tunnel
+PartOf=lisa.service
+Requisite=lisa.service
+After=lisa.service
+ConditionPathExists=/run/lisa-secrets/ready
+ConditionPathExists=/run/lisa-secrets/cloudflared-token
+
+[Service]
+Type=simple
+DynamicUser=yes
+LoadCredential=tunnel-token:/run/lisa-secrets/cloudflared-token
+ExecStart=/usr/bin/cloudflared tunnel --no-autoupdate run --token-file ${CREDENTIALS_DIRECTORY}/tunnel-token
+Restart=on-failure
+RestartSec=10s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=

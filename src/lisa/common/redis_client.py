@@ -21,6 +21,7 @@ INGESTION_LOGS_KEY = "lisa:logs:ingestion"
 INGESTION_LOGS_LIMIT = 10
 MCP_LOGS_KEY = "lisa:logs:mcp"
 MCP_LOGS_LIMIT = 50
+MCP_ACTIVITY_KEY = "lisa:mcp:last-authenticated-call"
 
 
 def connect(config: Config, url: str | None = None) -> redis.Redis:

@@ -1,0 +1,19 @@
+[Unit]
+Description=Lisa cloud application
+Wants=network-online.target lisa-cloudflared.service
+After=network-online.target local-fs.target var-lib-lisa\x2ddata.mount
+Before=umount.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+EnvironmentFile=-/etc/lisa/vm.env
+ExecStart=/opt/lisa/infra/gcp/vm/lisa-vm-start.sh
+ExecStop=/opt/lisa/infra/gcp/vm/lisa-vm-stop.sh
+ExecStopPost=/opt/lisa/infra/gcp/vm/lisa-vm-stop.sh
+TimeoutStartSec=15min
+TimeoutStopSec=150s
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

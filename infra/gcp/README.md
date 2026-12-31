@@ -17,6 +17,7 @@ and networks do not broaden access. It creates:
 This does not install Lisa or Podman, format or mount the disk, configure a Cloudflare
 tunnel, fetch secrets onto the VM, or implement auto-shutdown or backup. Do not place
 personal data on the VM before setting up the data mount and the runtime securely.
+After provisioning, follow the [VM runtime runbook](vm/README.md).
 
 ## Validate and provision
 

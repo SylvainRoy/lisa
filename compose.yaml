@@ -6,6 +6,9 @@ services:
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
+        if [ -n "$$LISA_REDIS_PASSWORD_FILE" ]; then
+          LISA_REDIS_PASSWORD=$$(cat "$$LISA_REDIS_PASSWORD_FILE") || exit 1
+        fi
         [ -n "$$LISA_REDIS_PASSWORD" ] || { echo "Use ./lisa start to set the database passwords" >&2; exit 1; }
         export REDIS_ARGS="--requirepass $$LISA_REDIS_PASSWORD --appendonly yes --dir /data"
         exec /entrypoint.sh
@@ -16,7 +19,14 @@ services:
     ports:
       - "${LISA_BIND_IP:-127.0.0.1}:${LISA_REDIS_UI_PORT:-8001}:8001"
     healthcheck:
-      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$LISA_REDIS_PASSWORD\" redis-cli ping | grep -qx PONG"]
+      test:
+        - CMD-SHELL
+        - |
+          password="$$LISA_REDIS_PASSWORD"
+          if [ -n "$$LISA_REDIS_PASSWORD_FILE" ]; then
+            password=$$(cat "$$LISA_REDIS_PASSWORD_FILE") || exit 1
+          fi
+          REDISCLI_AUTH="$$password" redis-cli ping | grep -qx PONG
       interval: 10s
       timeout: 5s
       retries: 5
@@ -27,6 +37,9 @@ services:
     entrypoint: ["/bin/bash", "-c"]
     command:
       - |
+        if [ -n "$$LISA_NEO4J_PASSWORD_FILE" ]; then
+          LISA_NEO4J_PASSWORD=$$(cat "$$LISA_NEO4J_PASSWORD_FILE") || exit 1
+        fi
         [ -n "$$LISA_NEO4J_PASSWORD" ] || { echo "Use ./lisa start to set the database passwords" >&2; exit 1; }
         export NEO4J_AUTH="neo4j/$$LISA_NEO4J_PASSWORD"
         exec tini -g -- /startup/docker-entrypoint.sh neo4j
@@ -39,7 +52,14 @@ services:
       - "${LISA_BIND_IP:-127.0.0.1}:${LISA_NEO4J_HTTP_PORT:-7474}:7474"
       - "${LISA_BIND_IP:-127.0.0.1}:${LISA_NEO4J_BOLT_PORT:-7687}:7687"
     healthcheck:
-      test: ["CMD-SHELL", "NEO4J_USERNAME=neo4j NEO4J_PASSWORD=\"$$LISA_NEO4J_PASSWORD\" cypher-shell 'RETURN 1;'"]
+      test:
+        - CMD-SHELL
+        - |
+          password="$$LISA_NEO4J_PASSWORD"
+          if [ -n "$$LISA_NEO4J_PASSWORD_FILE" ]; then
+            password=$$(cat "$$LISA_NEO4J_PASSWORD_FILE") || exit 1
+          fi
+          NEO4J_USERNAME=neo4j NEO4J_PASSWORD="$$password" cypher-shell 'RETURN 1;'
       interval: 10s
       timeout: 10s
       retries: 5

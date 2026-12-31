@@ -1,6 +1,7 @@
 """Central configuration stored in $LISA_DATA_DIR/config/config.toml."""
 
 import hmac
+import json
 import os
 import re
 import secrets
@@ -13,6 +14,16 @@ from urllib.parse import urlsplit
 import tomlkit
 
 CONFIG_FILE = "config.toml"
+RUNTIME_FIELDS = {
+    "security": ("redis_password", "neo4j_password"),
+    "google": ("gemini_api_key", "oauth_client_id", "oauth_client_secret"),
+}
+RUNTIME_DISABLED_SECURITY = ("db_password", "mcp_bearer_token", "mcp_token")
+
+
+def runtime_config_path() -> Path | None:
+    path = os.getenv("LISA_RUNTIME_CONFIG")
+    return Path(path) if path else None
 
 HEADER = (
     "Lisa configuration, auto-generated on first start. Contains secrets.",
@@ -209,14 +220,18 @@ def _new_password() -> str:
 
 def _default_document() -> tomlkit.TOMLDocument:
     config = Config()
-    config.security.db_password = _new_password()
-    config.security.redis_password = _new_password()
-    config.security.neo4j_password = _new_password()
+    if runtime_config_path() is None:
+        config.security.db_password = _new_password()
+        config.security.redis_password = _new_password()
+        config.security.neo4j_password = _new_password()
     document = tomlkit.document()
     for line in HEADER:
         document.add(tomlkit.comment(line))
     for section, values in asdict(config).items():
         if section != "mcp_clients":
+            if runtime_config_path() is not None:
+                for key in _runtime_fields(section):
+                    values.pop(key, None)
             document.add(section, values)
     return document
 
@@ -250,8 +265,7 @@ def _parse_mcp_clients(section: object) -> dict[str, MCPClientConfig]:
     return clients
 
 
-def _parse(document: tomlkit.TOMLDocument) -> Config:
-    data = document.unwrap()
+def _parse(data: dict) -> Config:
     config = Config()
     for section_field in fields(Config):
         if section_field.name == "mcp_clients":
@@ -282,13 +296,46 @@ def _parse(document: tomlkit.TOMLDocument) -> Config:
     return config
 
 
+def _runtime_fields(section: str) -> tuple[str, ...]:
+    return RUNTIME_FIELDS.get(section, ()) + (
+        RUNTIME_DISABLED_SECURITY if section == "security" else ()
+    )
+
+
+def _apply_runtime(data: dict, path: Path) -> None:
+    try:
+        runtime = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError("Cannot read Lisa runtime secrets") from exc
+    if not isinstance(runtime, dict):
+        raise ValueError("Lisa runtime secrets must be a JSON object")
+    for section, keys in RUNTIME_FIELDS.items():
+        values = runtime.get(section)
+        if not isinstance(values, dict) or any(
+            not isinstance(values.get(key), str) or not values[key] for key in keys
+        ):
+            raise ValueError(f"Lisa runtime secrets are missing required {section} values")
+        target = data.setdefault(section, {})
+        for key in _runtime_fields(section):
+            target.pop(key, None)
+        target.update((key, values[key]) for key in keys)
+    clients = runtime.get("mcp_clients")
+    if not isinstance(clients, dict) or not clients:
+        raise ValueError("Lisa runtime secrets require at least one named MCP client")
+    data["mcp_clients"] = clients
+
+
 def load_config(path: Path | None = None) -> Config:
     """Read the configuration, generating the file and db_password if missing."""
     path = path or config_path()
     if not path.exists():
         write_private(path, tomlkit.dumps(_default_document()), overwrite=False)
-    config = _parse(tomlkit.parse(path.read_text(encoding="utf-8")))
-    if not config.security.db_password:
+    data = tomlkit.parse(path.read_text(encoding="utf-8")).unwrap()
+    runtime = runtime_config_path()
+    if runtime is not None:
+        _apply_runtime(data, runtime)
+    config = _parse(data)
+    if runtime is None and not config.security.db_password:
         config.security.db_password = _new_password()
         save_config(config, path)
     return config
@@ -301,14 +348,21 @@ def save_config(config: Config, path: Path | None = None) -> None:
         document = tomlkit.parse(path.read_text(encoding="utf-8"))
     else:
         document = _default_document()
+    runtime = runtime_config_path() is not None
     for section, values in asdict(config).items():
         if section == "mcp_clients":
             continue
         if section not in document:
             document.add(section, tomlkit.table())
         for key, value in values.items():
-            document[section][key] = value
-    if config.mcp_clients or "mcp_clients" in document:
+            if not runtime or key not in _runtime_fields(section):
+                document[section][key] = value
+        if runtime:
+            for key in _runtime_fields(section):
+                document[section].pop(key, None)
+    if runtime:
+        document.pop("mcp_clients", None)
+    elif config.mcp_clients or "mcp_clients" in document:
         if "mcp_clients" not in document:
             document.add("mcp_clients", tomlkit.table())
         clients = document["mcp_clients"]

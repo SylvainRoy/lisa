@@ -35,6 +35,13 @@ class ExecutionLog(Middleware):
         except Exception:  # logging must never fail a tool call
             logger.warning("Could not log the tool execution")
 
+    def _record_activity(self) -> None:
+        try:
+            client = self.services.redis(self.services.load_config())
+            client.set(redis_client.MCP_ACTIVITY_KEY, utc_now_iso())
+        except Exception:
+            logger.warning("Could not record authenticated MCP activity")
+
     async def on_call_tool(self, context: MiddlewareContext, call_next: Any) -> Any:
         name = context.message.name
         access = get_access_token()
@@ -46,6 +53,7 @@ class ExecutionLog(Middleware):
             "timestamp": utc_now_iso(),
             "tool": tool.name if tool else "(unknown)",
             "client_id": client_id or ("unauthenticated" if self.config.mcp_clients else "local"),
+            "authenticated": access is not None,
             "duration_ms": 0,
             "status": "error",
             "error": None,
@@ -54,6 +62,8 @@ class ExecutionLog(Middleware):
         try:
             if not allowed:
                 raise ToolError("Tool not allowed for this MCP client")
+            if access:
+                await asyncio.to_thread(self._record_activity)
             result = await call_next(context)
             entry["status"] = "success"
             return result

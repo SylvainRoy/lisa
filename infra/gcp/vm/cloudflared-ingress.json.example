@@ -1,0 +1,17 @@
+{
+  "config": {
+    "ingress": [
+      {
+        "hostname": "mcp.example.com",
+        "path": "^/mcp$",
+        "service": "http://127.0.0.1:8000",
+        "originRequest": {
+          "httpHostHeader": "localhost:8000"
+        }
+      },
+      {
+        "service": "http_status:404"
+      }
+    ]
+  }
+}

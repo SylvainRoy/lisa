@@ -8,7 +8,12 @@ from pathlib import PurePosixPath
 from typing import Any
 from urllib.parse import urlsplit
 
-from lisa.common.config import Config
+from lisa.common.config import (
+    RUNTIME_DISABLED_SECURITY,
+    RUNTIME_FIELDS,
+    Config,
+    runtime_config_path,
+)
 
 SECRETS = {
     "security.db_password",
@@ -32,6 +37,13 @@ HELP = {
 _PASSWORD_RE = re.compile(r"[A-Za-z0-9_.-]{8,}")
 
 
+def _runtime_managed(section: str, key: str) -> bool:
+    return runtime_config_path() is not None and (
+        key in RUNTIME_FIELDS.get(section, ())
+        or (section == "security" and key in RUNTIME_DISABLED_SECURITY)
+    )
+
+
 def form_fields(config: Config) -> list[tuple[str, list[dict[str, Any]]]]:
     """Fields by section. Secret values are never included."""
     sections = []
@@ -41,6 +53,8 @@ def form_fields(config: Config) -> list[tuple[str, list[dict[str, Any]]]]:
         values = getattr(config, section.name)
         items = []
         for item in fields(values):
+            if _runtime_managed(section.name, item.name):
+                continue
             name = f"{section.name}.{item.name}"
             value = getattr(values, item.name)
             kind = "secret" if name in SECRETS else type(value).__name__
@@ -58,7 +72,8 @@ def form_fields(config: Config) -> list[tuple[str, list[dict[str, Any]]]]:
                     ),
                 }
             )
-        sections.append((section.name, items))
+        if items:
+            sections.append((section.name, items))
     return sections
 
 
@@ -75,6 +90,8 @@ def apply_form(config: Config, form: Mapping[str, str]) -> tuple[Config, list[st
             continue
         values = getattr(config, section.name)
         for item in fields(values):
+            if _runtime_managed(section.name, item.name):
+                continue
             name = f"{section.name}.{item.name}"
             kind = type(getattr(values, item.name))
             raw = form.get(name)
@@ -99,6 +116,8 @@ def apply_form(config: Config, form: Mapping[str, str]) -> tuple[Config, list[st
 def _validate(config: Config) -> list[str]:
     errors = config.network.errors()
     for name in ("db_password", "redis_password", "neo4j_password"):
+        if _runtime_managed("security", name):
+            continue
         password = getattr(config.security, name)
         if (password or name == "db_password") and not _PASSWORD_RE.fullmatch(password):
             errors.append(

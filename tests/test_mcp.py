@@ -1152,11 +1152,14 @@ def test_execution_log_is_capped_at_fifty(world, services):
         "timestamp",
         "tool",
         "client_id",
+        "authenticated",
         "duration_ms",
         "status",
         "error",
     }
     assert entries[0]["status"] == "success"
+    assert not entries[0]["authenticated"]
+    assert not world.redis.exists(redis_client.MCP_ACTIVITY_KEY)
 
 
 def test_log_does_not_retain_arguments_or_error_details(world, services):
@@ -1234,7 +1237,10 @@ def test_named_mcp_clients_authenticate_and_enforce_tool_policy(world, services,
             response = client.post("/mcp", json=INITIALIZE, headers=headers | credentials)
             assert response.status_code == 401
 
+        assert not world.redis.exists(redis_client.MCP_ACTIVITY_KEY)
         assert not mcp_http_call(client, "reader-token", "ingestion_status").get("isError")
+        assert world.redis.get(redis_client.MCP_ACTIVITY_KEY)
+        world.redis.delete(redis_client.MCP_ACTIVITY_KEY)
         for tool in {
             "drive_create_file", "drive_create_folder", "drive_update_file", "drive_delete_file",
             "gmail_create_draft", "calendar_create_event", "calendar_update_event", "query_graph",
@@ -1244,6 +1250,7 @@ def test_named_mcp_clients_authenticate_and_enforce_tool_policy(world, services,
             assert denied["isError"] and "not allowed" in denied["content"][0]["text"]
         assert mcp_http_call(client, "paused-token", "ingestion_status")["isError"]
         assert mcp_http_call(client, "editor-token", "ingestion_status")["isError"]
+        assert not world.redis.exists(redis_client.MCP_ACTIVITY_KEY)
         assert not google.calls
 
         result = mcp_http_call(client, "editor-token", "drive_create_folder", name="private name")
@@ -1252,6 +1259,7 @@ def test_named_mcp_clients_authenticate_and_enforce_tool_policy(world, services,
 
     entry = logs(world)[0]
     assert entry["client_id"] == "editor" and entry["tool"] == "drive_create_folder"
+    assert entry["authenticated"]
     assert "private name" not in json.dumps(entry)
 
 

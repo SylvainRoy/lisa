@@ -7,7 +7,7 @@ from google.auth.exceptions import GoogleAuthError, RefreshError, TransportError
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
 
-from lisa.common.config import Config, config_dir, write_private
+from lisa.common.config import Config, config_dir, runtime_config_path, write_private
 
 TOKEN_FILE = "google_token.json"
 
@@ -35,7 +35,8 @@ def login_url(config: Config) -> str:
 
 
 def save_credentials(credentials: Credentials, path: Path | None = None) -> None:
-    write_private(path or token_path(), credentials.to_json())
+    strip = ["client_id", "client_secret"] if runtime_config_path() else None
+    write_private(path or token_path(), credentials.to_json(strip=strip))
 
 
 def load_credentials(config: Config, path: Path | None = None) -> Credentials:
@@ -46,6 +47,11 @@ def load_credentials(config: Config, path: Path | None = None) -> Credentials:
         raise GoogleLoginRequired("Not logged in to Google.", url)
     try:
         info = json.loads(path.read_text(encoding="utf-8"))
+        if runtime_config_path() is not None:
+            info.update(
+                client_id=config.google.oauth_client_id,
+                client_secret=config.google.oauth_client_secret,
+            )
         granted = info.get("scopes") or []
         credentials = Credentials.from_authorized_user_info(info)
     except (ValueError, AttributeError) as exc:
