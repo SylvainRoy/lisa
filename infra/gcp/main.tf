@@ -52,6 +52,10 @@ resource "google_compute_instance" "lisa" {
     scopes = ["https://www.googleapis.com/auth/cloud-platform"]
   }
 
+  lifecycle {
+    ignore_changes = [metadata["lisa-maintenance"]]
+  }
+
   depends_on = [
     google_compute_router_nat.lisa,
     google_project_service.required["oslogin.googleapis.com"],

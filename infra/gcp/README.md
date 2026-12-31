@@ -92,7 +92,8 @@ secret versions. The backup private key stays with the owner, off the VM.
 ## Operator access and mobile power
 
 Operators have on-instance IAP tunnel access restricted to the three ports, OS
-Admin Login on this VM, and start/stop on this VM only. The narrowly scoped
+Admin Login, start/stop, and metadata updates on this VM only. The CLI needs
+metadata updates to set and clear maintenance mode for backup. The narrowly scoped
 project-level discovery role lets the CLI and mobile app find the instance and
 check zonal operations. OS Login requires Service Account User on the attached
 runtime account; an administrator on the VM should be trusted with its runtime
@@ -118,5 +119,55 @@ Do not publish RedisInsight, Neo4j, or ingestion as remote endpoints. Sign in to
 the Google Cloud mobile app with the operator identity, select the project and
 VM under Compute Engine, and use **Start** / **Stop**. Stopping avoids VM compute
 charges, not charges for disks, networking resources such as Cloud NAT, or retained
-secrets and logs. Until guest lifecycle management is installed, run
-`./lisa stop` before stopping a VM running Lisa.
+secrets and logs. Install the guest lifecycle units before stopping Lisa from
+the CLI or the mobile app so the stop request drains ingestion.
+
+## Run Lisa and back it up from your computer
+
+Install the Google Cloud CLI and Python 3, and sign in using `gcloud auth login`.
+Install `age` and `zstd` for local restore checking (on macOS:
+`brew install age zstd`). Update the deployed guest using the
+[VM runbook](vm/README.md#install-and-start) and apply the instance metadata IAM
+permission above before using backup. Generate an age key locally; keep the
+private key in a protected file and in a separate recovery location. The VM
+receives only the public recipient from the CLI.
+
+Create `~/.config/lisa-cloud.env` (a trusted Bash file; use mode 0600), or
+export these variables. Nonempty environment settings take precedence.
+
+```sh
+LISA_GCP_PROJECT='my-lisa-project'
+LISA_GCP_ZONE='us-central1-a'
+LISA_GCP_INSTANCE='lisa'
+LISA_BACKUP_DIR="$HOME/Lisa Backups"
+LISA_AGE_RECIPIENT='age1...'
+LISA_AGE_IDENTITY="$HOME/.config/lisa-backup.agekey"
+```
+
+```sh
+./lisa-cloud up                # Start; keep this terminal open for Web and MCP tunnels
+./lisa-cloud up --no-tunnel    # Start and wait for health, then exit
+./lisa-cloud status
+./lisa-cloud down
+./lisa-cloud backup            # Or: ./lisa-cloud backup "/path/to/backup folder"
+./lisa-cloud restore-check "/path/to/lisa-backup-YYYYMMDDTHHMMSSZ.tar.zst.age"
+```
+
+The tunnels forward loopback ports 8080 and 8000 over IAP SSH. Ctrl-C closes
+the tunnels without stopping Lisa. Backup briefly stops an active Lisa
+service and restarts it afterward. If the VM was off, backup boots in
+maintenance mode and returns it to the off state. Do not run simultaneous
+power or metadata commands (including from the mobile app) during a backup.
+If a failed or interrupted maintenance boot leaves stale metadata, use
+`up` to clear it before retrying. Guest SSH uses noninteractive sudo.
+
+The VM mounts the quiesced data disk read-only and streams
+`tar | zstd | age` over IAP SSH; no plaintext archive is written on the VM.
+The companion `.manifest.json` records UTC time, the deployed Git SHA, local
+container image IDs (SHA-256 digests), and the encrypted archive's SHA-256.
+Keep the archive and manifest together. Old VM releases must have their
+five runtime images present so the backup can inventory them. Secret Manager
+versions and infrastructure are not in the data archive; retain access to
+those separately for recovery. `restore-check` compares the encrypted hash
+when the manifest is present, checks the compression and tar structure, and
+does not extract or overwrite files.

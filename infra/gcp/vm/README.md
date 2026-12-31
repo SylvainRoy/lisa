@@ -17,6 +17,7 @@ local data or `.git`. For example, from a checked-out release on the VM:
 ```sh
 sudo install -d -m 0755 /opt/lisa
 git archive HEAD | sudo tar -x -C /opt/lisa
+git rev-parse HEAD | sudo tee /opt/lisa/.lisa-release >/dev/null
 sudo bash /opt/lisa/infra/gcp/vm/install-vm.sh
 ```
 

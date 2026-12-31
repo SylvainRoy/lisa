@@ -48,9 +48,10 @@ resource "google_service_account_iam_member" "os_login" {
 
 resource "google_project_iam_custom_role" "instance_power" {
   role_id = replace("${var.name}_instance_power", "-", "_")
-  title   = "Lisa instance power"
+  title   = "Lisa instance power and maintenance"
   permissions = [
     "compute.instances.get",
+    "compute.instances.setMetadata",
     "compute.instances.start",
     "compute.instances.stop",
   ]

@@ -1,0 +1,308 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' 'Usage: lisa-cloud {up [--no-tunnel]|down|status|backup [output-dir]|restore-check <archive.tar.zst.age>}'
+}
+
+die() {
+    printf '%s\n' "$*" >&2
+    exit 1
+}
+
+need() {
+    command -v "$1" >/dev/null || die "Required command not found: $1"
+}
+
+load_config() {
+    local project="${LISA_GCP_PROJECT-}" zone="${LISA_GCP_ZONE-}" instance="${LISA_GCP_INSTANCE-}"
+    local directory="${LISA_BACKUP_DIR-}" recipient="${LISA_AGE_RECIPIENT-}" identity="${LISA_AGE_IDENTITY-}"
+    local file="$HOME/.config/lisa-cloud.env"
+    if [[ -f "$file" ]]; then
+        source "$file"
+    fi
+    LISA_GCP_PROJECT="${project:-${LISA_GCP_PROJECT-}}"
+    LISA_GCP_ZONE="${zone:-${LISA_GCP_ZONE-}}"
+    LISA_GCP_INSTANCE="${instance:-${LISA_GCP_INSTANCE-}}"
+    LISA_BACKUP_DIR="${directory:-${LISA_BACKUP_DIR:-$HOME/lisa-backups}}"
+    LISA_AGE_RECIPIENT="${recipient:-${LISA_AGE_RECIPIENT-}}"
+    LISA_AGE_IDENTITY="${identity:-${LISA_AGE_IDENTITY-}}"
+}
+
+instance() {
+    local operation="$1"
+    shift
+    gcloud compute instances "$operation" "$LISA_GCP_INSTANCE" \
+        --project="$LISA_GCP_PROJECT" --zone="$LISA_GCP_ZONE" --quiet "$@"
+}
+
+iap() {
+    gcloud compute ssh "$LISA_GCP_INSTANCE" --project="$LISA_GCP_PROJECT" --zone="$LISA_GCP_ZONE" \
+        --tunnel-through-iap --quiet "$@"
+}
+
+guest() {
+    iap --command="$1" -- -T -o ConnectTimeout=5 -o ConnectionAttempts=1
+}
+
+wait_ssh() {
+    local attempt
+    for (( attempt=0; attempt<60; attempt++ )); do
+        if guest 'sudo -n true' >/dev/null 2>&1; then
+            return
+        fi
+        sleep 5
+    done
+    die 'Timed out waiting for IAP SSH and noninteractive sudo.'
+}
+
+describe_vm() {
+    instance describe '--format=json(status,metadata)' | python3 -c '
+import json, sys
+vm = json.load(sys.stdin)
+present = any(item["key"] == "lisa-maintenance" for item in vm.get("metadata", {}).get("items", []))
+print(vm["status"], int(present))
+'
+}
+
+clear_maintenance() {
+    instance remove-metadata --keys=lisa-maintenance
+}
+
+up() {
+    local description state maintenance
+    description="$(describe_vm)"
+    read -r state maintenance <<< "$description"
+    case "$state" in
+        RUNNING|TERMINATED) ;;
+        *) die "Cannot start Lisa while VM status is $state." ;;
+    esac
+    if [[ "$maintenance" == 1 ]]; then
+        clear_maintenance
+    fi
+    if [[ "$state" == TERMINATED ]]; then
+        instance start
+    fi
+    wait_ssh
+    guest 'sudo -n flock -n /run/lisa-backup.lock bash -ec '"'"'
+        if test -e /run/lisa-maintenance; then
+            echo "Clear the guest /run/lisa-maintenance sentinel before starting Lisa." >&2
+            exit 1
+        fi
+        if systemctl is-active --quiet lisa.service && ! test -s /run/lisa-secrets/ready; then
+            systemctl restart lisa.service
+        else
+            systemctl start lisa.service
+        fi
+        systemctl is-active --quiet lisa.service &&
+        test -s /run/lisa-secrets/ready &&
+        curl --noproxy "*" -fsS --max-time 5 http://127.0.0.1:8080/health >/dev/null &&
+        curl --noproxy "*" -fsS --max-time 5 http://127.0.0.1:8000/health >/dev/null
+    '"'"''
+    printf '%s\n' 'Lisa is ready.'
+    if [[ "${1:-}" != --no-tunnel ]]; then
+        printf '%s\n' 'Web: http://127.0.0.1:8080 | MCP: http://127.0.0.1:8000/mcp' \
+            'Keep this terminal open to use the tunnels; Ctrl-C closes them without stopping Lisa.'
+        iap -- -N -T -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 \
+            -L 127.0.0.1:8080:127.0.0.1:8080 -L 127.0.0.1:8000:127.0.0.1:8000
+    fi
+}
+
+status() {
+    local state
+    state="$(instance describe '--format=value(status)')"
+    printf 'VM status: %s\n' "$state"
+    if [[ "$state" == RUNNING ]]; then
+        guest 'uptime -p && systemctl show --no-pager -p Id -p ActiveState -p SubState lisa.service lisa-cloudflared.service'
+    fi
+}
+
+archive_manifest() {
+    printf '%s.manifest.json\n' "${1%.tar.zst.age}"
+}
+
+backup_manifest() {
+    python3 - "$1" "$2" "$3" <<'PY'
+import hashlib, json, re, sys
+
+prefix = b"LISA_BACKUP_METADATA "
+records = []
+with open(sys.argv[1], "rb") as report:
+    for line in report:
+        if line.startswith(prefix):
+            records.append(line[len(prefix):])
+        else:
+            sys.stderr.buffer.write(line)
+if len(records) != 1:
+    sys.exit("Expected exactly one VM backup metadata record.")
+try:
+    metadata = json.loads(records[0])
+    revision = metadata["git_sha"]
+    images = metadata["container_image_digests"]
+    if not re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", revision):
+        raise ValueError
+    if set(images) != {"redis", "neo4j", "ingestion", "mcp", "web"} or not all(
+        re.fullmatch(r"sha256:[a-f0-9]{64}", digest) for digest in images.values()
+    ):
+        raise ValueError
+except (ValueError, TypeError, AttributeError, KeyError):
+    sys.exit("The VM returned invalid backup metadata.")
+with open(sys.argv[2], "rb") as archive:
+    if archive.read(len(b"age-encryption.org/v1\n")) != b"age-encryption.org/v1\n":
+        sys.exit("The VM did not return an age-encrypted archive.")
+    archive.seek(0)
+    digest = hashlib.sha256()
+    for block in iter(lambda: archive.read(1024 * 1024), b""):
+        digest.update(block)
+manifest = {
+    "timestamp": sys.argv[3],
+    "git_sha": revision,
+    "container_image_digests": images,
+    "sha256": digest.hexdigest(),
+}
+print(json.dumps(manifest, indent=2, sort_keys=True))
+PY
+}
+
+backup() (
+    umask 077
+    local output="${1:-$LISA_BACKUP_DIR}" description state maintenance mode timestamp archive manifest work
+    local maintenance_added=0 start_attempted=0 archive_linked=0 manifest_linked=0
+    [[ "$LISA_AGE_RECIPIENT" =~ ^age1[0-9a-z]+$ ]] || die 'Set LISA_AGE_RECIPIENT to a native age public key.'
+    [[ "$output" == /* ]] || output="$PWD/$output"
+    mkdir -p "$output"
+    timestamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    archive="$output/lisa-backup-$(printf '%s' "$timestamp" | tr -d ':-').tar.zst.age"
+    manifest="$(archive_manifest "$archive")"
+    if [[ -e "$archive" || -L "$archive" || -e "$manifest" || -L "$manifest" ]]; then
+        die 'A backup already uses this timestamp; retry in a second.'
+    fi
+    work="$(mktemp -d "$output/.lisa-backup.XXXXXXXX")"
+    cleanup() {
+        local rc=$?
+        trap - EXIT
+        trap '' HUP INT TERM
+        if (( maintenance_added )) && ! clear_maintenance >&2; then
+            printf '%s\n' 'Could not clear lisa-maintenance metadata.' >&2
+            rc=1
+        fi
+        if (( start_attempted )) && ! instance stop >&2; then
+            printf '%s\n' 'Could not stop the maintenance VM; check its status.' >&2
+            rc=1
+        fi
+        if (( archive_linked && ! manifest_linked )); then
+            rm -f "$archive" || rc=1
+        fi
+        rm -rf "$work" || rc=1
+        exit "$rc"
+    }
+    trap cleanup EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    description="$(describe_vm)"
+    read -r state maintenance <<< "$description"
+    case "$state" in
+        RUNNING)
+            [[ "$maintenance" == 0 ]] || die 'The running VM already has a maintenance marker.'
+            mode=running
+            ;;
+        TERMINATED)
+            [[ "$maintenance" == 0 ]] || die 'Clear stale maintenance metadata with lisa-cloud up before retrying.'
+            mode=maintenance
+            maintenance_added=1
+            instance add-metadata --metadata=lisa-maintenance=true
+            start_attempted=1
+            instance start
+            wait_ssh
+            ;;
+        *) die "Cannot back up Lisa while VM status is $state." ;;
+    esac
+
+    if ! guest "sudo -n /opt/lisa/infra/gcp/vm/lisa-vm-backup.sh $mode $LISA_AGE_RECIPIENT" \
+        > "$work/archive" 2> "$work/report"; then
+        sed '/^LISA_BACKUP_METADATA /d' "$work/report" >&2
+        die 'VM backup failed; no archive was published.'
+    fi
+    backup_manifest "$work/report" "$work/archive" "$timestamp" > "$work/manifest"
+    ln "$work/archive" "$archive"
+    archive_linked=1
+    ln "$work/manifest" "$manifest"
+    manifest_linked=1
+    printf 'Backup: %s\nManifest: %s\n' "$archive" "$manifest"
+)
+
+restore_check() {
+    local archive="$1" manifest
+    [[ "$archive" == /* ]] || archive="$PWD/$archive"
+    [[ "$archive" == *.tar.zst.age && -f "$archive" ]] || die 'Expected a readable .tar.zst.age archive.'
+    [[ -n "$LISA_AGE_IDENTITY" && -r "$LISA_AGE_IDENTITY" ]] || die 'Set LISA_AGE_IDENTITY to a readable local identity file.'
+    need age
+    need zstd
+    need tar
+    manifest="$(archive_manifest "$archive")"
+    if [[ -e "$manifest" || -L "$manifest" ]]; then
+        python3 - "$manifest" "$archive" <<'PY'
+import hashlib, json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as manifest:
+        expected = json.load(manifest)["sha256"]
+    with open(sys.argv[2], "rb") as archive:
+        digest = hashlib.sha256()
+        for block in iter(lambda: archive.read(1024 * 1024), b""):
+            digest.update(block)
+except (OSError, ValueError, TypeError, KeyError):
+    sys.exit("Cannot read the archive or its manifest SHA-256.")
+if digest.hexdigest() != expected:
+    sys.exit("Encrypted archive SHA-256 does not match its manifest.")
+print("Manifest SHA-256 verified.")
+PY
+    else
+        printf '%s\n' 'No companion manifest; skipping the SHA-256 comparison.' >&2
+    fi
+    age -d -i "$LISA_AGE_IDENTITY" "$archive" | zstd -q -t
+    age -d -i "$LISA_AGE_IDENTITY" "$archive" | zstd -q -d -c | tar -tf - | python3 -c '
+import sys
+required = {"config/", "markdown/", "ontology/", "redis/", "neo4j/"}
+for line in sys.stdin:
+    path = line.rstrip("\n")
+    required.discard(path[2:] if path.startswith("./") else path)
+if required:
+    sys.exit("Archive is missing required directories: " + ", ".join(sorted(required)))
+'
+    printf '%s\n' 'Restore check passed; no files were extracted.'
+}
+
+if [[ $# == 0 ]]; then
+    usage >&2
+    exit 2
+fi
+command="$1"
+shift
+case "$command" in
+    -h|--help|help)
+        [[ $# == 0 ]] || { usage >&2; exit 2; }
+        usage
+        exit 0
+        ;;
+    up) [[ $# == 0 || ( $# == 1 && "$1" == --no-tunnel ) ]] || { usage >&2; exit 2; } ;;
+    down|status) [[ $# == 0 ]] || { usage >&2; exit 2; } ;;
+    backup) [[ $# == 0 || ( $# == 1 && -n "$1" && "$1" != -* ) ]] || { usage >&2; exit 2; } ;;
+    restore-check) [[ $# == 1 && "$1" != -* ]] || { usage >&2; exit 2; } ;;
+    *) usage >&2; exit 2 ;;
+esac
+load_config
+need python3
+if [[ "$command" != restore-check ]]; then
+    need gcloud
+    [[ -n "$LISA_GCP_PROJECT" && -n "$LISA_GCP_ZONE" && -n "$LISA_GCP_INSTANCE" ]] || \
+        die 'Set LISA_GCP_PROJECT, LISA_GCP_ZONE and LISA_GCP_INSTANCE.'
+fi
+case "$command" in
+    up) up "$@" ;;
+    down) instance stop ;;
+    status) status ;;
+    backup) backup "$@" ;;
+    restore-check) restore_check "$1" ;;
+esac
