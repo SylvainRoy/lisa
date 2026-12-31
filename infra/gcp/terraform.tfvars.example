@@ -1,0 +1,8 @@
+project_id       = "your-lisa-project-id"
+zone             = "us-central1-a"
+operator_members = ["user:owner@example.com"]
+
+# name              = "lisa"
+# machine_type      = "n2d-standard-4"
+# subnet_cidr       = "10.80.0.0/24"
+# data_disk_size_gb = 100
