@@ -1,9 +1,9 @@
 # Connect an AI assistant to Lisa
 
 Start Lisa first (see the [quickstart](../../README.md#quickstart)). The default MCP endpoint is
-`http://127.0.0.1:8000/mcp` and uses Streamable HTTP. If you changed the
-[network settings](../../README.md#network-configuration), use the MCP-only command for your client
-and replace the endpoint with your reachable Lisa URL; the bundled plugin uses the default.
+`http://127.0.0.1:8000/mcp` and uses Streamable HTTP. The bundled plugin reads the endpoint from
+`LISA_MCP_URL`. It must be reachable from the machine or cloud session running the assistant,
+not just from your workstation.
 
 ## 1. Decide whether to use a bearer token
 
@@ -47,7 +47,17 @@ To configure a token:
 
 Run these commands from the repository root. Prefer the plugin when supported: it bundles
 the Lisa skill and its MCP connection. The MCP-only commands register the server without
-the skill. Choose one method per assistant.
+the skill. Choose one method per assistant. For MCP-only commands, replace the example URL with
+your actual endpoint if it differs.
+
+For the bundled plugin, set `LISA_MCP_URL` alongside `LISA_MCP_TOKEN` in the assistant's
+environment (or in the plugin's settings if it prompts for variables):
+
+```bash
+export LISA_MCP_URL='http://127.0.0.1:8000/mcp'
+# For a cloud client, use a reachable HTTPS endpoint instead:
+# export LISA_MCP_URL='https://lisa-mcp.tameye.org/mcp'
+```
 
 ### Devin Desktop (Devin Local) or Devin CLI
 
@@ -57,7 +67,7 @@ Plugin:
 devin plugins install --local ./plugin/lisa
 ```
 
-Open a new local session with `LISA_MCP_TOKEN` in its environment.
+Open a new local session with `LISA_MCP_URL` and `LISA_MCP_TOKEN` in its environment.
 
 MCP only:
 
@@ -66,7 +76,9 @@ devin mcp add --scope user --header "Authorization: Bearer $LISA_MCP_TOKEN" \
   lisa http://127.0.0.1:8000/mcp
 ```
 
-Devin cloud sessions cannot reach the loopback endpoint on your machine.
+Devin cloud sessions cannot reach the loopback endpoint on your machine. If the Lisa plugin
+is installed in a cloud session, set both variables there, using the reachable HTTPS URL and
+an individual named-client token. Variables in your local shell do not carry over.
 
 ### Claude Code
 
@@ -96,8 +108,8 @@ Plugin:
 agy plugin install ./plugin/lisa
 ```
 
-In **Plugins → Installed** (or `/plugin`), enable **Lisa** and enter your token when prompted
-for `LISA_MCP_TOKEN`.
+In **Plugins → Installed** (or `/plugin`), enable **Lisa** and provide `LISA_MCP_URL` and
+`LISA_MCP_TOKEN` when prompted.
 
 MCP only:
 

@@ -2,7 +2,7 @@
   "mcpServers": {
     "lisa": {
       "type": "http",
-      "url": "http://127.0.0.1:8000/mcp",
+      "url": "${LISA_MCP_URL}",
       "headers": {
         "Authorization": "Bearer ${LISA_MCP_TOKEN}"
       }

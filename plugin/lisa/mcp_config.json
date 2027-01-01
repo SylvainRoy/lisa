@@ -1,15 +1,20 @@
 {
   "mcpServers": {
     "lisa": {
-      "serverUrl": "http://127.0.0.1:8000/mcp",
+      "serverUrl": "${LISA_MCP_URL}",
       "headers": {
         "Authorization": "Bearer ${LISA_MCP_TOKEN}"
       },
       "variables": [
         {
+          "name": "LISA_MCP_URL",
+          "title": "Lisa MCP endpoint URL",
+          "description": "The full Lisa MCP URL, including /mcp."
+        },
+        {
           "name": "LISA_MCP_TOKEN",
           "title": "Lisa MCP bearer token",
-          "description": "The token configured as mcp_bearer_token in Lisa."
+          "description": "The bearer token configured in Lisa for this client."
         }
       ]
     }
