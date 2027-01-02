@@ -173,7 +173,8 @@ or run graph extraction. Do not run it concurrently with ingestion.
 ## Import and export the knowledge graph
 
 `import-graph` loads a `PersonalGraph` YAML file (the format of `personal_life.yaml`) into
-Neo4j. It can be run again: entities are merged by `id`, and nothing is removed from the graph.
+Neo4j. It can be run again: entities are merged by a matching ontology key or their `id`,
+and nothing is removed from the graph.
 Read the warnings: what does not fit the ontology is left out.
 
 It also records the current Markdown commit as already extracted, so later runs only analyse
@@ -243,6 +244,22 @@ Import **replaces** the entire data directory; it does not merge files. Lisa ask
 confirmation if the destination contains data. Use `--yes` to skip the prompt.
 Both commands stop Lisa's services while working and restart them only if they were
 running beforehand.
+
+## Reconcile duplicate entities
+
+Define business identifiers with LinkML `unique_keys` on the relevant ontology classes. Lisa
+matches complete keys before graph extraction or import writes an entity, and warns rather than
+choosing between multiple existing matches.
+
+To review existing duplicates and property conflicts, run:
+
+```bash
+podman-compose exec ingestion python -m lisa.ingestion dedup
+```
+
+After reviewing the report and backing up the graph, add `--apply` to merge the duplicates.
+Do not run it concurrently with ingestion or other graph writes. Applying merges requires
+Neo4j 5.26 or later.
 
 ## Development
 

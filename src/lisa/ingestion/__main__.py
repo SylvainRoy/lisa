@@ -7,7 +7,7 @@ from pathlib import Path
 
 from lisa.common.config import load_config
 from lisa.common.logging_utils import setup_logging
-from lisa.ingestion import graph_io, pipeline, worker
+from lisa.ingestion import entity_resolution, graph_io, pipeline, worker
 
 PORT = 8081
 
@@ -36,7 +36,9 @@ def main(argv: list[str] | None = None) -> int:
         "command",
         nargs="?",
         default="serve",
-        choices=["serve", "run", "check", "import-graph", "export-graph", "repair-source-urls"],
+        choices=[
+            "serve", "run", "check", "import-graph", "export-graph", "repair-source-urls", "dedup"
+        ],
     )
     parser.add_argument("file", nargs="?", default="-", help="graph YAML; - for stdin/stdout")
     parser.add_argument(
@@ -44,6 +46,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="import-graph: let the next run still extract the documents",
     )
+    parser.add_argument("--apply", action="store_true", help="dedup: merge the reported duplicates")
     arguments = parser.parse_args(argv)
     command = arguments.command
     setup_logging()
@@ -55,12 +58,15 @@ def main(argv: list[str] | None = None) -> int:
         result = pipeline.check()
         print(json.dumps(result, indent=2, ensure_ascii=False))
         return 1 if result["errors"] else 0
-    if command in ("import-graph", "export-graph", "repair-source-urls"):
+    if command in ("import-graph", "export-graph", "repair-source-urls", "dedup"):
         try:
             if command == "import-graph":
                 _import_graph(arguments.file, not arguments.no_mark_head)
             elif command == "export-graph":
                 _export_graph(arguments.file)
+            elif command == "dedup":
+                result = entity_resolution.dedup_graph(dry_run=not arguments.apply)
+                print(json.dumps(result, indent=2, ensure_ascii=False, default=str))
             else:
                 print(json.dumps(pipeline.repair_source_urls(), indent=2))
         except Exception as exc:

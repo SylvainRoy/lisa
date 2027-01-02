@@ -51,6 +51,19 @@ class Ontology:
             labels.append(parent)
         return labels
 
+    def unique_keys(self, cls: str) -> list[tuple[str, ...]]:
+        if cls not in self.classes:
+            return []
+        keys = (
+            tuple(key.unique_key_slots)
+            for label in self.labels(cls)
+            for key in self.classes[label].unique_keys.values()
+        )
+        return list(dict.fromkeys(key for key in keys if key and "id" not in key))
+
+    def key_slots(self, cls: str) -> list[str]:
+        return list(dict.fromkeys(slot for key in self.unique_keys(cls) for slot in key))
+
     def _range(self, slot: Any) -> str:
         return slot.range or self.view.schema.default_range or "string"
 

@@ -45,10 +45,10 @@ To configure a token:
 
 ## 2. Set up from the command line (preferred)
 
-Run these commands from the repository root. Prefer the plugin when supported: it bundles
-the Lisa skill and its MCP connection. The MCP-only commands register the server without
-the skill. Choose one method per assistant. For MCP-only commands, replace the example URL with
-your actual endpoint if it differs.
+Prefer the plugin when supported: it bundles the Lisa skill and its MCP connection. Run
+commands that use `./plugin/lisa` from the repository root. The MCP-only commands register
+the server without the skill. Choose one method per assistant. For MCP-only commands, replace
+the example URL with your actual endpoint if it differs.
 
 For the bundled plugin, set `LISA_MCP_URL` alongside `LISA_MCP_TOKEN` in the assistant's
 environment (or in the plugin's settings if it prompts for variables):
@@ -61,13 +61,20 @@ export LISA_MCP_URL='http://127.0.0.1:8000/mcp'
 
 ### Devin Desktop (Devin Local) or Devin CLI
 
-Plugin:
+Plugin (recommended): install directly from GitHub without cloning the repository.
+
+```bash
+devin plugins install SylvainRoy/lisa#plugin/lisa
+```
+
+Devin loads the installed Lisa skill at startup. Open a new local session with
+`LISA_MCP_URL` and `LISA_MCP_TOKEN` in its environment.
+
+To install from a local checkout instead:
 
 ```bash
 devin plugins install --local ./plugin/lisa
 ```
-
-Open a new local session with `LISA_MCP_URL` and `LISA_MCP_TOKEN` in its environment.
 
 MCP only:
 
